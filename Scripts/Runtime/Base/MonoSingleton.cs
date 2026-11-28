@@ -54,8 +54,7 @@ namespace Framework
             protected set { instance = value; }
         }
 
-        /// <summary>
-        /// 是否保持单实例
+        /// <summary>是否保持单实例
         /// <para>ps1：新加入的实例会被自动销毁掉 <see cref="Object.Destroy(Object)"/></para>
         /// <para>ps2：请在 <see cref="Awake()"/> 之前设置（即调用 <code>
         /// protected override void Awake()
@@ -67,10 +66,11 @@ namespace Framework
         /// </summary>
         public static bool isSoloInstance = true;
 
-        /// <summary>
-        /// 是否自动实例化
-        /// </summary>
+        /// <summary>是否自动实例化</summary>
         public static bool autoInstance = true;
+
+        /// <summary>是否有实例</summary>
+        public static bool isHasInstance => instance;
 
         static void InitAutoInstance()
         {

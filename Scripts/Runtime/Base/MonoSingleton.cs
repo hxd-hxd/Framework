@@ -92,6 +92,15 @@ namespace Framework
             }
         }
 
+        /// <summary>获取实例</summary>
+        public static T GetInstance(bool isInstance = false)
+        {
+            var old = autoInstance;
+            autoInstance = isInstance;
+            var r = Instance;
+            autoInstance = old;
+            return r;
+        }
 
         protected virtual void Awake()
         {
@@ -124,5 +133,6 @@ namespace Framework
             if (transform.root == transform)
                 DontDestroyOnLoad(gameObject);
         }
+
     }
 }

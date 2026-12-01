@@ -34,8 +34,6 @@ namespace Framework.InputTool
             }
         }
 
-        //protected IInputSwitch _curInput;
-
         public void SetInput(IInputSwitch input)
         {
             ClearInput();

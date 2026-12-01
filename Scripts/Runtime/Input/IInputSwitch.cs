@@ -6,8 +6,5 @@ namespace Framework.InputTool
         /// <summary>是否启用输入</summary>
         bool isEnableInput { get; set; }
 
-        /// <summary>是否是一个输入</summary>
-        bool isInput { get; }
-
     }
 }

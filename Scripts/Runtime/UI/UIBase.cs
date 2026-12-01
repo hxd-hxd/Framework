@@ -163,12 +163,13 @@ namespace Framework
         public virtual void OnEnabled(bool isEnable)
         {
             this.isEnable = isEnable;
+            EventUIOnEnable.Send(this, isEnable);
             OnRefresh();
         }
 
         public virtual void OnRefresh()
         {
-
+            EventUIOnRefresh.Send(this);
         }
 
         public virtual void OnTopmost()
@@ -176,11 +177,13 @@ namespace Framework
             //transform.SetAsLastSibling();
 
             //Debug.Log($"{name} 置顶");
+            EventUIOnTopmost.Send(this);
         }
 
         public virtual void OnCovered()
         {
             //Debug.Log($"{name} 被覆盖");
+            EventUIOnCovered.Send(this);
         }
 
         public virtual void OnNotCovered()

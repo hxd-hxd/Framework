@@ -6,8 +6,6 @@ using UnityEngine;
 
 namespace Framework.Editor
 {
-    using SelectItem = SelectItemBase;
-
     /// <summary>
     /// <see cref="Selecter"/> 属性绘制：保持默认序列化字段绘制，
     /// 并额外提供类属性的编辑/监视。
@@ -125,7 +123,7 @@ namespace Framework.Editor
             {
                 var rect = new Rect(position.x, y, position.width, line);
                 EditorGUI.BeginChangeCheck();
-                var newItem = (SelectItem)EditorGUI.ObjectField(rect, "curItem", selecter.curItem, typeof(SelectItem), true);
+                var newItem = (SelectItemBase)EditorGUI.ObjectField(rect, "curItem", selecter.curItem, typeof(SelectItemBase), true);
                 if (EditorGUI.EndChangeCheck())
                 {
                     Record(property, selecter, "Set Selecter.curItem");
@@ -140,7 +138,7 @@ namespace Framework.Editor
                 var rect = new Rect(position.x, y, position.width, line);
                 using (new EditorGUI.DisabledScope(true))
                 {
-                    EditorGUI.ObjectField(rect, "nextItem", selecter.nextItem, typeof(SelectItem), true);
+                    EditorGUI.ObjectField(rect, "nextItem", selecter.nextItem, typeof(SelectItemBase), true);
                 }
                 y += line + Spacing;
             }
@@ -150,7 +148,7 @@ namespace Framework.Editor
                 var rect = new Rect(position.x, y, position.width, line);
                 using (new EditorGUI.DisabledScope(true))
                 {
-                    EditorGUI.ObjectField(rect, "prevItem", selecter.prevItem, typeof(SelectItem), true);
+                    EditorGUI.ObjectField(rect, "prevItem", selecter.prevItem, typeof(SelectItemBase), true);
                 }
                 y += line + Spacing;
             }

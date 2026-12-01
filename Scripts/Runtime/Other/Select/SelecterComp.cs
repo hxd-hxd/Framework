@@ -21,7 +21,7 @@ namespace Framework
 
             using (new EditorGUI.DisabledScope(!Application.isPlaying))
             {
-                
+
             }
         }
     }
@@ -29,25 +29,53 @@ namespace Framework
 
     public class SelecterComp : MonoBehaviour
     {
+        //public int _defaultSelect = 0;
+
         public Selecter _selecter;
 
         void Start()
         {
             _selecter.Init();
 
-            // 检查是否选中的
-            if(_selecter.curItem == null)
+            bool hasSelect = false;
+            // 检查是否有选中的 
+            if (_selecter.curItem == null)
             {
                 for (int i = 0; i < _selecter.Count; i++)
                 {
                     if (_selecter[i].isSelect)
                     {
                         _selecter.curItem = _selecter[i];
+                        hasSelect = true;
                         break;
+                    }
+                }
+            }
+
+            if (!hasSelect)
+            {
+                // 单选
+                if (!_selecter.allowMultipleSelections)
+                {
+                    // 不可取消
+                    if (!_selecter.allowCancelSelections)
+                    {
+                        _selecter.curItem = _selecter.GetCanSelectItem(0);
                     }
                 }
             }
         }
 
+        /// <summary>选择当前项的偏移项</summary>
+        public void SelectAdd(int offset)
+        {
+            _selecter.SelectAdd(offset);
+        }
+
+        /// <summary>切换指定索引选项的选中状态</summary>
+        public void SelectChange(int offset)
+        {
+            _selecter.SelectChange(offset);
+        }
     }
 }

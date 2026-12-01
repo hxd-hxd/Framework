@@ -18,5 +18,8 @@ namespace Framework
         /// <para></para><paramref name="value"/>: 是否选中
         /// </summary>
         void SetIsSelectWithoutNotify(bool value);
+
+        /// <summary>执行选择项</summary>
+        void Execute();
     }
 }

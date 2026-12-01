@@ -6,8 +6,6 @@ using UnityEngine;
 
 namespace Framework
 {
-    using SelectItem = SelectItemBase;
-
     /// <summary>选择器</summary>
     [Serializable]
     public class Selecter
@@ -22,12 +20,12 @@ namespace Framework
         private bool _allowLoopSelections;
 
         [SerializeField]
-        private List<SelectItem> _items = new List<SelectItem>();
+        private List<SelectItemBase> _items = new List<SelectItemBase>();
 
         [SerializeField]
-        private List<SelectItem> _curItems = new List<SelectItem>();
+        private List<SelectItemBase> _curItems = new List<SelectItemBase>();
 
-        public SelectItem this[int index] => _items[index];
+        public SelectItemBase this[int index] => _items[index];
 
         /// <summary>选择项总数量</summary>
         public int Count => _items.Count;
@@ -48,45 +46,45 @@ namespace Framework
         }
 
         /// <summary>所有选择项列表</summary>
-        public List<SelectItem> items
+        public List<SelectItemBase> items
         {
             get => _items;
             set => _items = value;
         }
 
         /// <summary>当前选择项列表</summary>
-        public List<SelectItem> curItems
+        public List<SelectItemBase> curItems
         {
             get => _curItems;
             set => _curItems = value;
         }
 
         /// <summary>当前选择项，多选情况下永远指向最后选择那个</summary>
-        public SelectItem curItem
+        public SelectItemBase curItem
         {
             get => _curItems.Count > 0 ? _curItems[_curItems.Count - 1] : null;
             set
             {
-                SetCurItemInternal(value, false);
+                SetCurItemInternal(value);
             }
         }
 
         /// <summary>当前项的下一个</summary>
-        public SelectItem nextItem
+        public SelectItemBase nextItem
         {
             get
             {
-                SelectItem item = GetNextItem(curItem, item => item && item.canSelect, _allowLoopSelections);
+                SelectItemBase item = GetNextItem(curItem);
                 return item;
             }
         }
 
         /// <summary>当前项的前一个</summary>
-        public SelectItem prevItem
+        public SelectItemBase prevItem
         {
             get
             {
-                SelectItem item = GetPrevItem(curItem, item => item && item.canSelect, _allowLoopSelections);
+                SelectItemBase item = GetPrevItem(curItem);
                 return item;
             }
         }
@@ -158,7 +156,8 @@ namespace Framework
                 {
                     if (curItem == null && _items.Count > 0)
                     {
-                        SelectChange(0);
+                        //SelectChange(0);
+                        curItem = GetCanSelectItem(0);
                     }
                 }
             }
@@ -178,22 +177,27 @@ namespace Framework
             RegisterAllEvent();
         }
 
-        public void Add(SelectItem item)
+        public void Add(SelectItemBase item)
         {
             if (item && !_items.Contains(item))
             {
                 _items.Add(item);
                 // 需要更新其他选项的状态
+                item.onSelectChangedInternal -= OnSelectChange;
                 item.onSelectChangedInternal += OnSelectChange;
+
+                item.onCanSelectChangedInternal -= OnCanSelectChange;
+                item.onCanSelectChangedInternal += OnCanSelectChange;
             }
         }
 
-        public void Remove(SelectItem item)
+        public void Remove(SelectItemBase item)
         {
             if (item && _items.Contains(item))
             {
                 _items.Remove(item);
                 item.onSelectChangedInternal -= OnSelectChange;
+                item.onCanSelectChangedInternal -= OnCanSelectChange;
             }
         }
 
@@ -214,6 +218,9 @@ namespace Framework
                     // 需要更新其他选项的状态
                     item.onSelectChangedInternal -= OnSelectChange;
                     item.onSelectChangedInternal += OnSelectChange;
+
+                    item.onCanSelectChangedInternal -= OnCanSelectChange;
+                    item.onCanSelectChangedInternal += OnCanSelectChange;
                 }
             }
         }
@@ -227,6 +234,7 @@ namespace Framework
                 {
                     // 需要更新其他选项的状态
                     item.onSelectChangedInternal -= OnSelectChange;
+                    item.onCanSelectChangedInternal -= OnCanSelectChange;
                 }
             }
         }
@@ -312,13 +320,19 @@ namespace Framework
             SelectChangeInternal(i, true);
         }
 
+        /// <summary>获取指定项的上一个</summary>
+        public SelectItemBase GetPrevItem(SelectItemBase item)
+        {
+            return GetPrevItem(item, item => item && item.canSelect, _allowLoopSelections);
+        }
+
         /// <summary>获取指定项的上一个
         /// <para></para><paramref name="condition"/>：自定义条件
         /// </summary>
-        public SelectItem GetPrevItem(SelectItem item, Func<SelectItem, bool> condition, bool isLoop)
+        public SelectItemBase GetPrevItem(SelectItemBase item, Func<SelectItemBase, bool> condition, bool isLoop)
         {
             if (_items.Count <= 0) return null;
-            SelectItem resultItem = null;
+            SelectItemBase resultItem = null;
             var cur = item;
             if (cur)
             {
@@ -329,13 +343,19 @@ namespace Framework
             return resultItem;
         }
 
+        /// <summary>获取指定项的上一个</summary>
+        public int GetPrevItem(int index)
+        {
+            return GetPrevItem(index, item => item && item.canSelect, _allowLoopSelections);
+        }
+
         /// <summary>获取指定项的上一个
         /// <para></para><paramref name="condition"/>：自定义条件
         /// </summary>
-        public int GetPrevItem(int index, Func<SelectItem, bool> condition, bool isLoop)
+        public int GetPrevItem(int index, Func<SelectItemBase, bool> condition, bool isLoop)
         {
             if (_items.Count <= 0) return -1;
-            SelectItem resultItem = null;
+            SelectItemBase resultItem = null;
             int resultIndex = -1;
             var cur = _items[index];
             if (cur)
@@ -371,13 +391,19 @@ namespace Framework
             return resultIndex;
         }
 
+        /// <summary>获取指定项的下一个</summary>
+        public SelectItemBase GetNextItem(SelectItemBase item)
+        {
+            return GetNextItem(item, item => item && item.canSelect, _allowLoopSelections);
+        }
+
         /// <summary>获取指定项的下一个
         /// <para></para><paramref name="condition"/>：自定义条件
         /// </summary>
-        public SelectItem GetNextItem(SelectItem item, Func<SelectItem, bool> condition, bool isLoop)
+        public SelectItemBase GetNextItem(SelectItemBase item, Func<SelectItemBase, bool> condition, bool isLoop)
         {
             if (_items.Count <= 0) return null;
-            SelectItem resultItem = null;
+            SelectItemBase resultItem = null;
             var cur = item;
             if (cur)
             {
@@ -388,13 +414,19 @@ namespace Framework
             return resultItem;
         }
 
+        /// <summary>获取指定项的下一个</summary>
+        public int GetNextItem(int index)
+        {
+            return GetNextItem(index, item => item && item.canSelect, _allowLoopSelections);
+        }
+
         /// <summary>获取指定项的下一个
         /// <para></para><paramref name="condition"/>：自定义条件
         /// </summary>
-        public int GetNextItem(int index, Func<SelectItem, bool> condition, bool isLoop)
+        public int GetNextItem(int index, Func<SelectItemBase, bool> condition, bool isLoop)
         {
             if (_items.Count <= 0) return -1;
-            SelectItem resultItem = null;
+            SelectItemBase resultItem = null;
             int resultIndex = -1;
             var cur = _items[index];
             if (cur)
@@ -430,27 +462,140 @@ namespace Framework
             return resultIndex;
         }
 
-        private void OnSelectChange(SelectItem item, bool isSelect)
+        /// <summary>从指定索引位置开始获取一个可选项，包括指定索引本身，也包括已经选中的</summary>
+        public SelectItemBase GetCanSelectItem(int selectIndex)
         {
-            if (item == null) return;
-            int index = _items.IndexOf(item);
-            if (index < 0) return;
-            SelectChangeInternal(index, true);
+            int startIndex = selectIndex;
+            int lastIndex = _items.Count - 1;
+            // 默认找一圈
+            for (int i = 0; i < _items.Count; i++)
+            {
+                if (selectIndex >= _items.Count) selectIndex = 0;
+
+                var item = _items[selectIndex];
+                if (item)
+                {
+                    // 优先判断本身
+                    if (item.canSelect) return item;
+
+                    // 获取下一个
+                    return GetNextItem(item);
+                }
+
+                // 前面的都无效，继续往后找
+                selectIndex++;
+            }
+
+            return null;
         }
 
-        private void SetCurItemInternal(SelectItem value, bool withoutNotify)
+        /// <summary>处理选项可选状态变化</summary>
+        private void OnCanSelectChange(SelectItemBase item, bool canSelect)
         {
+            if (item)
+            {
+                if (item.canSelect) return;
+
+                bool selected = item.isSelect;
+                if (selected)
+                {
+                    // 应该由用户操作取消
+                    //// 支持取消选中
+                    //if (_allowCancelSelections)
+                    //{
+                    //    // 取消选中状态
+                    //    item.isSelect = false;
+                    //    return;
+                    //}
+
+                    // 选择下一个可选中项
+                    // 更新选择下一个
+                    var newItem = nextItem;
+                    if (newItem == null) newItem = prevItem;
+                    if (newItem)
+                    {
+                        newItem.isSelect = true;
+                    }
+
+                    // 取消选中状态
+                    item.isSelect = false;
+                }
+            }
+        }
+
+        private void OnSelectChange(SelectItemBase item, bool isSelect)
+        {
+            SelectChangeInternal(item, true);
+        }
+
+        /// <summary>切换指定索引选项的选中状态</summary>
+        private void SelectChangeInternal(int i, bool withoutNotifyInternal)
+        {
+            var items = _items;
+            if (items.Count <= 0 || i < 0 || i >= items.Count) return;
+
+            var item = items[i];
+            SelectChangeInternal(item, withoutNotifyInternal);
+        }
+
+        /// <summary>切换指定选项的选中状态</summary>
+        private void SelectChangeInternal(SelectItemBase item, bool withoutNotifyInternal)
+        {
+            if (!item) return;
+
+            // 单选
+            if (!_allowMultipleSelections)
+            {
+                do
+                {
+                    // 如果允许取消
+                    if (_allowCancelSelections)
+                    {
+                        // 只有再次选中当前项才会取消选中
+                        if (curItem == item)
+                        {
+                            SetIsSelectInternal(item, false, withoutNotifyInternal);
+                            _curItems.Remove(item);
+                            break;
+                        }
+                    }
+                    SetCurItemInternal(item);
+                } while (false);
+            }
+            // 多选
+            else
+            {
+                // 已选取消
+                if (_curItems.Contains(item))
+                {
+                    SetIsSelectInternal(item, false, withoutNotifyInternal);
+                    _curItems.Remove(item);
+                }
+                // 未选选中
+                else
+                {
+                    SetIsSelectInternal(item, true, withoutNotifyInternal);
+                    _curItems.Add(item);
+                }
+            }
+        }
+
+        /// <summary>设置当前选中的</summary>
+        private void SetCurItemInternal(SelectItemBase value)
+        {
+            Debug.Log($"设置当前选中的 {value}");
+
             // 最后选择的索引
             int i = _curItems.Count - 1;
 
             // 旧的
             var oldItem = curItem;
             if (oldItem)
-                SetIsSelectInternal(oldItem, false, withoutNotify);
+                SetIsSelectInternal(oldItem, false, true);
 
             if (value != null)
             {
-                SetIsSelectInternal(value, true, withoutNotify);
+                SetIsSelectInternal(value, true, true);
                 if (i < 0)
                 {
                     _curItems.Add(value);
@@ -467,53 +612,11 @@ namespace Framework
             }
         }
 
-        private void SelectChangeInternal(int i, bool withoutNotify)
-        {
-            var items = _items;
-            if (items.Count <= 0 || i < 0 || i >= items.Count) return;
-
-            var item = items[i];
-            // 单选
-            if (!_allowMultipleSelections)
-            {
-                do
-                {
-                    // 如果允许取消
-                    if (_allowCancelSelections)
-                    {
-                        // 只有再次选中当前项才会取消选中
-                        if (curItem == item)
-                        {
-                            SetIsSelectInternal(item, false, withoutNotify);
-                            _curItems.Remove(item);
-                            break;
-                        }
-                    }
-                    SetCurItemInternal(item, withoutNotify);
-                } while (false);
-            }
-            // 多选
-            else
-            {
-                // 已选取消
-                if (_curItems.Contains(item))
-                {
-                    SetIsSelectInternal(item, false, withoutNotify);
-                    _curItems.Remove(item);
-                }
-                // 未选选中
-                else
-                {
-                    SetIsSelectInternal(item, true, withoutNotify);
-                    _curItems.Add(item);
-                }
-            }
-        }
-
-        private void SetIsSelectInternal(SelectItem item, bool value, bool withoutNotify)
+        /// <summary>设置选项的选中状态</summary>
+        private void SetIsSelectInternal(SelectItemBase item, bool value, bool withoutNotifyInternal)
         {
             if (item == null) return;
-            if (withoutNotify)
+            if (withoutNotifyInternal)
             {
                 item.SetIsSelectWithoutNotifyInternal(value);
             }

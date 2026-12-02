@@ -77,5 +77,17 @@ namespace Framework
         {
             _selecter.SelectChange(offset);
         }
+
+        /// <summary>执行当前项</summary>
+        public void ExecuteCurItem()
+        {
+            //var curItem = _selecter.curItem;
+            //if (curItem != null) curItem.Execute();
+
+            foreach (var curItem in _selecter.curItems)
+            {
+                if (curItem != null) curItem.Execute();
+            }
+        }
     }
 }

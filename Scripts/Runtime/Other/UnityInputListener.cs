@@ -6,9 +6,9 @@ using UnityEngine.Events;
 
 namespace Framework
 {
-    /// <summary>键盘监听器</summary>
+    /// <summary>Unity 输入监听器</summary>
     [Serializable]
-    public class KeyboardListener : MonoBehaviour
+    public class UnityInputListener : MonoBehaviour
     {
         public List<KeyCode> _keys;
 

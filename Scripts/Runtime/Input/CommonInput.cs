@@ -30,6 +30,22 @@ namespace Framework.InputTool
         /// <summary>已注册的输入通道（只读，供检视/调试）。</summary>
         public static IReadOnlyList<ICommonInput> inputs => _inputs;
 
+        /// <summary>是否存在输入</summary>
+        public static bool IsHasInput()
+        {
+            foreach (var item in _inputs)
+            {
+                if (item.isHasInput) return true;
+            }
+            return false;
+        }
+
+        /// <summary>是否存在输入</summary>
+        public static bool IsHasInput<T>()
+        {
+            return CommonInput<T>.Instance.isHasInput;
+        }
+
         /// <summary>产生输入的 id</summary>
         public static ICollection<int> GetInputIds<T>()
         {

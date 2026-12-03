@@ -15,6 +15,9 @@ namespace Framework.InputTool
         /// <summary>当前缓存条目数。帧号与当前帧不一致时是上一帧残留。</summary>
         int count { get; }
 
+        /// <summary>是否存在输入</summary>
+        bool isHasInput { get; }
+
         /// <summary>获取输入源之一是否有指定输入</summary>
         bool GetInput<T>(T inputType);
 

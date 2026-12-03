@@ -13,6 +13,8 @@ namespace Framework.InputTool
         internal readonly Dictionary<CommonInputData<T>, bool> _inputDatas = new Dictionary<CommonInputData<T>, bool>(8);
         internal readonly HashSet<int> _inputIds = new HashSet<int>(8);
 
+        private static CommonInputData<T> _tempCommonInputData;
+
         public CommonInput()
         {
             CommonInput.Register(this);
@@ -26,6 +28,17 @@ namespace Framework.InputTool
 
         /// <summary>产生输入的 id</summary>
         public ICollection<int> inputIds => _inputIds;
+
+        /// <summary>是否存在输入</summary>
+        public bool isHasInput
+        {
+            get
+            {
+                RefreshInputFrameCache();
+                //return _inputCacheFrame == Time.frameCount;
+                return _inputDatas.Count > 0;
+            }
+        }
 
         /// <summary>检查玩家之一是否有指定的输入。</summary>
         public bool GetInput(T inputType)
@@ -54,10 +67,10 @@ namespace Framework.InputTool
         public bool GetInput(T inputType, int id, InputStateType inputState)
         {
             RefreshInputFrameCache();
-            if (_inputDatas.TryGetValue(new CommonInputData<T>(id, inputType, inputState), out var result)) return result;
+            if (_inputDatas.TryGetValue(GetTempCommonInputData(id, inputType, inputState), out var result)) return result;
             return default;
         }
-
+        
         /// <summary>写入本帧输入结果。</summary>
         /// <returns>true：设置，false：添加</returns>
         public bool SetInput(T inputType, int id)
@@ -70,7 +83,7 @@ namespace Framework.InputTool
         public bool SetInput(T inputType, int id, InputStateType inputState)
         {
             RefreshInputFrameCache();
-            var key = new CommonInputData<T>(id, inputType, inputState);
+            var key = GetTempCommonInputData(id, inputType, inputState);
             bool set = _inputDatas.ContainsKey(key);
             _inputDatas[key] = true;
             _inputIds.Add(id);
@@ -128,6 +141,16 @@ namespace Framework.InputTool
                 _inputIds.Clear();
                 _inputCacheFrame = f;
             }
+        }
+
+        /// <summary>获取临时 <see cref="CommonInputData{T}"/> 实例。</summary>
+        public static CommonInputData<T> GetTempCommonInputData(int id, T inputType, InputStateType inputState)
+        {
+            _tempCommonInputData.id = id;
+            _tempCommonInputData.inputType = inputType;
+            _tempCommonInputData.inputState = inputState;
+            _tempCommonInputData.userData = null;
+            return _tempCommonInputData;
         }
 
         #region 显示实现

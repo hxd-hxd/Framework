@@ -28,7 +28,10 @@ namespace Framework
         /// <summary>设置选择时不通知外部事件</summary>
         public abstract void SetIsSelectWithoutNotify(bool value);
 
-        public abstract void Execute();
+        public virtual void Execute()
+        {
+            onExecuteEvent?.Invoke();
+        }
 
         /// <summary>设置选择时不通知内部事件</summary>
         protected internal abstract void SetIsSelectWithoutNotifyInternal(bool value);

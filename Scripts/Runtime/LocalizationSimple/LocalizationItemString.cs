@@ -9,7 +9,7 @@ namespace Framework.LocalizationSimple
 {
     using LocalizationData = LocalizationDataString;
 
-    /// <summary>精灵本地化项，数据导向的</summary>
+    /// <summary>字符串本地化项，数据导向的</summary>
     [Serializable]
     public class LocalizationItemString : LocalizationItemBase<LocalizationData>
     {

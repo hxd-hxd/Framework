@@ -32,25 +32,24 @@ namespace Framework.LocalizationSimple
             base.SetLanguage(language);
 
             var cur = language;
-            var def = _defaultLanguage;
 
             //SetLanguageInternal<LocalizationItemText, LocalizationDataString>(_itemsText, language);
             if (_itemsText != null && _itemsText.Count > 0)
                 foreach (var item in _itemsText)
                 {
-                    SetItemLanguage(item, cur, def);
+                    SetItemLanguage(item, cur);
                 }
 
             if (_itemsImage != null && _itemsImage.Count > 0)
                 foreach (var item in _itemsImage)
                 {
-                    SetItemLanguage(item, cur, def);
+                    SetItemLanguage(item, cur);
                 }
 
             if (_itemsGameObject != null && _itemsGameObject.Count > 0)
                 foreach (var item in _itemsGameObject)
                 {
-                    SetItemLanguage(item, cur, def);
+                    SetItemLanguage(item, cur);
                 }
         }
 
@@ -59,24 +58,23 @@ namespace Framework.LocalizationSimple
             base.SetLanguage(languageProvider);
 
             var cur = _currentProvider;
-            var def = _defaultProvider;
 
             if (_itemsText != null && _itemsText.Count > 0)
                 foreach (var item in _itemsText)
                 {
-                    SetItemLanguage(item, cur, def);
+                    SetItemLanguage(item, cur);
                 }
 
             if (_itemsImage != null && _itemsImage.Count > 0)
                 foreach (var item in _itemsImage)
                 {
-                    SetItemLanguage(item, cur, def);
+                    SetItemLanguage(item, cur);
                 }
 
             if (_itemsGameObject != null && _itemsGameObject.Count > 0)
                 foreach (var item in _itemsGameObject)
                 {
-                    SetItemLanguage(item, cur, def);
+                    SetItemLanguage(item, cur);
                 }
         }
 

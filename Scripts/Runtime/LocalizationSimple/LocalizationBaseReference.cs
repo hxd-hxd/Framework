@@ -33,7 +33,8 @@ namespace Framework.LocalizationSimple
             foreach (var l in _localizations)
             {
                 if (ObjectUtility.IsNull(l) || l == this) continue;
-                l._defaultLanguage = _defaultLanguage;
+                if (!string.IsNullOrEmpty(_defaultLanguage))
+                    l._defaultLanguage = _defaultLanguage;
                 l.SetLanguage(language);
             }
         }
@@ -45,7 +46,8 @@ namespace Framework.LocalizationSimple
             foreach (var l in _localizations)
             {
                 if (ObjectUtility.IsNull(l) || l == this) continue;
-                l._defaultProvider = _defaultProvider;
+                if (_defaultProvider)
+                    l._defaultProvider = _defaultProvider;
                 l.SetLanguage(languageProvider);
             }
         }

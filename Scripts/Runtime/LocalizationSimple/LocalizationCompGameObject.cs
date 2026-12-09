@@ -21,9 +21,8 @@ namespace Framework.LocalizationSimple
             base.SetLanguage(language);
 
             var cur = language;
-            var def = _defaultLanguage;
 
-            SetItemLanguage(_item, cur, def);
+            SetItemLanguage(_item, cur);
         }
 
         public override void SetLanguage(ILanguageProvider languageProvider)
@@ -31,9 +30,8 @@ namespace Framework.LocalizationSimple
             base.SetLanguage(languageProvider);
 
             var cur = _currentProvider;
-            var def = _defaultProvider;
 
-            SetItemLanguage(_item, cur, def);
+            SetItemLanguage(_item, cur);
         }
 
     }

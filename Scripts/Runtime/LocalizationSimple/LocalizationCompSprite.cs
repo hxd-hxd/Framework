@@ -20,18 +20,14 @@ namespace Framework.LocalizationSimple
         {
             base.SetLanguage(language);
 
-            var cur = _currentLanguage;
-
-            SetItemLanguage(_item, cur);
+            SetItemLanguageByLang(_item);
         }
 
         public override void SetLanguage(ILanguageProvider languageProvider)
         {
             base.SetLanguage(languageProvider);
 
-            var cur = _currentProvider;
-
-            SetItemLanguage(_item, cur);
+            SetItemLanguageByProvider(_item);
         }
 
     }

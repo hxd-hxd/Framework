@@ -20,6 +20,11 @@ namespace Framework
                 TryGetComponent(out _inputSwitch);
             }
 
+            if (_inputSwitch && _ui)
+            {
+                _inputSwitch.isEnableInput = _ui.isEnable;
+            }
+
             if (Application.isPlaying)
             {
                 EventUIOnTopmost.AddListener(OnSwitchEnable);

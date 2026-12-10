@@ -60,6 +60,13 @@ namespace Framework.LocalizationSimple
             _currentProvider = languageProvider as LanguageProviderComponentBase;
         }
 
+        protected void SetItemLanguageByLang<Data>(LocalizationItemBase<Data> item) where Data : LocalizationDataBase
+        {
+            var def = GetUsableDefaultLang();
+            var cur = _currentLanguage;
+            SetItemLanguage(item, cur, def);
+        }
+
         protected void SetItemLanguage<Data>(LocalizationItemBase<Data> item, string cur) where Data : LocalizationDataBase
         {
             var def = GetUsableDefaultLang();
@@ -69,6 +76,13 @@ namespace Framework.LocalizationSimple
         protected void SetItemLanguage<Data>(LocalizationItemBase<Data> item, string cur, string def) where Data : LocalizationDataBase
         {
             if (item.TryGetData(cur, out var data) || (cur != def && item.TryGetData(def, out data))) item.SetLanguage(data);
+        }
+
+        protected void SetItemLanguageByProvider<Data>(LocalizationItemBase<Data> item) where Data : LocalizationDataBase
+        {
+            var def = GetUsableDefaultLangProvider();
+            var cur = _currentProvider;
+            SetItemLanguage(item, cur, def);
         }
 
         protected void SetItemLanguage<Data>(LocalizationItemBase<Data> item, ILanguageProvider cur) where Data : LocalizationDataBase

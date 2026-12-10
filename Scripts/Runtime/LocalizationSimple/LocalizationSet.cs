@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Framework.Core;
 using Framework.Localization;
 using LangType = Framework.Localization.Language;
 
@@ -52,9 +53,10 @@ namespace Framework.LocalizationSimple
             //if(typeof(T).IsAssignableFrom(typeof(LangType)))
             {
                 list ??= TypePool.root.GetList<T>();
-                foreach (var item in Enum.GetValues(typeof(LangType)))
+                foreach (var item in EnumUtility.GetValues<LangType>())
                 {
-                    list.Add((T)item);
+                    if (item is T t)
+                        list.Add(t);
                 }
             }
         }

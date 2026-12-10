@@ -10,9 +10,7 @@ using System.Runtime.Serialization.Formatters.Binary;
 
 namespace Framework.Prob
 {
-    /// <summary>
-    /// Json 工具
-    /// </summary>
+    /// <summary>Json 工具</summary>
     public class PJsonTools
     {
         public static T FromJson<T>(string jsonText) where T : class
@@ -26,18 +24,20 @@ namespace Framework.Prob
             return jsonText;
         }
 
-        /// <summary>
-        /// 写入 Json 二进制
-        /// </summary>
-        /// <param name="path"></param>
-        /// <param name="data"></param>
+        /// <summary>写入 Json 二进制</summary>
         public static void WriteBinary(string path, object data)
         {
             if (!File.Exists(path))
             {
-                string directory = Path.GetDirectoryName(path);
-                if (!Directory.Exists(directory)) Directory.CreateDirectory(directory);
-
+                if (Directory.Exists(path))
+                {
+                    path = path + "/" + data.GetType().FullName + ".json";
+                }
+                else
+                {
+                    string directory = Path.GetDirectoryName(path);
+                    if (!Directory.Exists(directory)) Directory.CreateDirectory(directory);
+                }
                 File.Create(path).Close();
             }
             string text = JsonUtility.ToJson(data, true);
@@ -46,12 +46,7 @@ namespace Framework.Prob
             File.WriteAllBytes(path, vs);
         }
 
-        /// <summary>
-        /// 读取 Json 文本
-        /// </summary>
-        /// <typeparam name="T"></typeparam>
-        /// <param name="path"></param>
-        /// <returns></returns>
+        /// <summary>读取 Json 文本</summary>
         public static T ReadText<T>(string path) where T : class
         {
             if (!File.Exists(path))
@@ -63,29 +58,21 @@ namespace Framework.Prob
             return t;
         }
 
-        /// <summary>
-        /// 写入 Json 
-        /// </summary>
-        /// <param name="path"></param>
-        /// <param name="data"></param>
+        /// <summary>写入 Json </summary>
         public static void WriteText(string path, object data)
         {
-            bool fileExists = File.Exists(path);
-
-            if (!fileExists)
+            if (!File.Exists(path))
             {
                 if (Directory.Exists(path))
                 {
                     path = path + "/" + data.GetType().FullName + ".json";
-                    File.Create(path).Close();
                 }
                 else
                 {
                     string directory = Path.GetDirectoryName(path);
                     if (!Directory.Exists(directory)) Directory.CreateDirectory(directory);
-
-                    File.Create(path).Close();
                 }
+                File.Create(path).Close();
             }
             string text = JsonUtility.ToJson(data, true);
             if (File.Exists(path))
@@ -105,11 +92,7 @@ namespace Framework.Prob
             return vs;
         }
 
-        /// <summary>
-        /// Json 对象序列化
-        /// </summary>
-        /// <param name="path"></param>
-        /// <param name="data"></param>
+        /// <summary>Json 对象序列化</summary>
         public static void JsonSerialize(string path, object data)
         {
             IFormatter formatter = new BinaryFormatter();
@@ -118,11 +101,7 @@ namespace Framework.Prob
                 formatter.Serialize(stream, data);
             }
         }
-        /// <summary>
-        /// Json 对象反序列化
-        /// </summary>
-        /// <param name="path"></param>
-        /// <param name="data"></param>
+        /// <summary>Json 对象反序列化</summary>
         public static T JsonDeserialize<T>(string path) where T : class
         {
             T data = null;

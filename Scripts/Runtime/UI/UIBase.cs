@@ -66,6 +66,29 @@ namespace Framework
 
         public virtual bool topmostInEnabled { get => _topmostInEnabled; set => _topmostInEnabled = value; }
 
+        /// <summary>身份。真实界面是自身，包装器重写为被包装的界面。</summary>
+        public virtual UIBase source => this;
+
+        /// <summary>换成 <see cref="source"/>。解析失败时保持原样。</summary>
+        public static IUI Resolve(IUI ui)
+        {
+            if (ui is UIBase uiBase)
+            {
+                UIBase resolved = uiBase.source;
+                if (resolved)
+                    return resolved;
+            }
+            return ui;
+        }
+
+        /// <summary>换成 <see cref="source"/>。分组等非界面项保持原样。</summary>
+        public static IUIGroupItem Resolve(IUIGroupItem item)
+        {
+            if (item is IUI ui)
+                return Resolve(ui);
+            return item;
+        }
+
         public IUIGroup rootGroup
         {
             get

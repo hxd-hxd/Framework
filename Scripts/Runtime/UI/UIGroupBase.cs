@@ -62,6 +62,7 @@ namespace Framework.UI
 
         public virtual void AddItem(IUIGroupItem item)
         {
+            item = UIBase.Resolve(item);
             if (_items.Contains(item)) return;
 
             if (!Equals(item.group, this))
@@ -82,6 +83,7 @@ namespace Framework.UI
 
         public virtual void RemoveItem(IUIGroupItem item)
         {
+            item = UIBase.Resolve(item);
             int i = _items.IndexOf(item);
             if (i >= 0)
             {
@@ -103,7 +105,7 @@ namespace Framework.UI
 
         public virtual bool ContainsItem(IUIGroupItem item)
         {
-            return _items.Contains(item);
+            return _items.Contains(UIBase.Resolve(item));
         }
 
         public virtual IUIGroupItem GetItem(string name)
@@ -220,6 +222,7 @@ namespace Framework.UI
                 var child = transform.GetChild(i);
                 if (child.TryGetComponent(out IUIGroupItem item))
                 {
+                    item = UIBase.Resolve(item);
                     if (!Equals(item.group, this))
                         item.group = this;
                     else

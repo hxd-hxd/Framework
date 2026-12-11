@@ -75,15 +75,14 @@ namespace Framework
         {
             if (ObjectUtility.IsNull(ui)) return false;
 
-            Type type = ui.GetType();
+            object resolved = ui is IUI iui ? UIBase.Resolve(iui) : ui;
+            if (ObjectUtility.IsNull(resolved)) return false;
+
+            Type type = resolved.GetType();
             if (_uis.TryGetValue(type, out var bui))
-            {
-                return Equals(bui, ui);
-            }
-            else
-            {
-                return false;
-            }
+                return Equals(bui, resolved);
+
+            return false;
         }
 
         /// <summary>注册</summary>
@@ -91,13 +90,16 @@ namespace Framework
         {
             if (ObjectUtility.IsNull(ui)) return false;
 
-            Type type = ui.GetType();
+            IUI resolved = UIBase.Resolve(ui);
+            if (ObjectUtility.IsNull(resolved)) return false;
+
+            Type type = resolved.GetType();
             if (_uis.TryGetValue(type, out var bui))
             {
-                if (Equals(bui, ui)) return false;
+                if (Equals(bui, resolved)) return false;
             }
 
-            _uis[type] = ui;
+            _uis[type] = resolved;
             return true;
         }
 
@@ -106,16 +108,19 @@ namespace Framework
         {
             if (ObjectUtility.IsNull(ui)) return false;
 
-            Type type = ui.GetType();
+            IUI resolved = UIBase.Resolve(ui);
+            if (ObjectUtility.IsNull(resolved)) return false;
+
+            Type type = resolved.GetType();
             if (_uis.TryGetValue(type, out var bui))
             {
-                if (Equals(bui, ui))
+                if (Equals(bui, resolved))
                 {
                     _uis.Remove(type);
                 }
                 else
                 {
-                    Debug.LogWarning($"不能注销 ui 实例 \"{ui}\"，和已注册的 \"{bui}\" 不是同一个 \"{typeof(T)}\" 实例，你持有的可能是已销毁的旧实例引用");
+                    Debug.LogWarning($"不能注销 ui 实例 \"{resolved}\"，和已注册的 \"{bui}\" 不是同一个 \"{type}\" 实例，你持有的可能是已销毁的旧实例引用");
                     return false;
                 }
             }
@@ -251,7 +256,11 @@ namespace Framework
                 {
                     Debug.Log($"要获取的 ui \"{type}\" 为空，找到已创建的实例并注册");
                     if (target is IUI ui)
+                    {
                         Register(ui);
+                        if (UIBase.Resolve(ui) is T resolved)
+                            target = resolved;
+                    }
                 }
                 else
                 {
@@ -281,6 +290,7 @@ namespace Framework
         /// <summary>启用 ui</summary>
         public void EnableUI(IUI ui, bool enable)
         {
+            ui = UIBase.Resolve(ui);
             if (ObjectUtility.IsNull(ui)) return;
 
             // 启用，触发置顶、覆盖
@@ -370,6 +380,7 @@ namespace Framework
             // 应该在启用前就获取当前的顶部 UI，启用后先置顶
             // 涉及启用的置顶和覆盖等逻辑单独做
             // 所以这里要求置顶 UI 必须启用
+            ui = UIBase.Resolve(ui);
             if (ObjectUtility.IsNull(ui) || !ui.isEnable) return;
 
             // 当前顶部 UI

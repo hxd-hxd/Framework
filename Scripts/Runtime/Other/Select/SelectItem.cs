@@ -47,19 +47,9 @@ namespace Framework
             get => _isSelect;
             set
             {
-                if (_isSelect == value) return;
+                //if (_isSelect == value) return;
                 _isSelect = value;
-                if (!_isSelectWithoutNotify)
-                {
-                    _onSelectChanged?.Invoke(value);
-                    _onSelectChangedEvent?.Invoke(value);
-                    if (value) _onSelectedEvent?.Invoke();
-                    if (!value) _onUnselectEvent?.Invoke();
-                }
-                if (!_isSelectWithoutNotifyInternal)
-                {
-                    onSelectChangedInternal?.Invoke(this, value);
-                }
+                RefreshSelect();
             }
         }
         public override bool canSelect
@@ -67,12 +57,9 @@ namespace Framework
             get => _canSelect;
             set
             {
-                if (_canSelect == value) return;
+                //if (_canSelect == value) return;
                 _canSelect = value;
-                onCanSelectChangedInternal?.Invoke(this, value);
-                _onCanSelectChangedEvent?.Invoke(value);
-                if (value) _onCanSelectedEvent?.Invoke();
-                if (!value) _onCannotSelectEvent?.Invoke();
+                RefreshCanSelect();
             }
         }
         public override Action<bool> onSelectChanged
@@ -96,6 +83,11 @@ namespace Framework
             set => _onExecuteEvent = value;
         }
 
+        protected virtual void OnEnable()
+        {
+            OnRefresh();
+        }
+
         public override void Execute()
         {
             _onExecuteEvent?.Invoke();
@@ -113,6 +105,37 @@ namespace Framework
             _isSelectWithoutNotifyInternal = true;
             isSelect = value;
             _isSelectWithoutNotifyInternal = false;
+        }
+
+        protected virtual void OnRefresh()
+        {
+            SetIsSelectWithoutNotifyInternal(isSelect);
+            RefreshCanSelect();
+        }
+
+        protected virtual void RefreshSelect()
+        {
+            var value = _isSelect;
+            if (!_isSelectWithoutNotify)
+            {
+                _onSelectChanged?.Invoke(value);
+                _onSelectChangedEvent?.Invoke(value);
+                if (value) _onSelectedEvent?.Invoke();
+                if (!value) _onUnselectEvent?.Invoke();
+            }
+            if (!_isSelectWithoutNotifyInternal)
+            {
+                onSelectChangedInternal?.Invoke(this, value);
+            }
+        }
+
+        protected virtual void RefreshCanSelect()
+        {
+            var value = _canSelect;
+            onCanSelectChangedInternal?.Invoke(this, value);
+            _onCanSelectChangedEvent?.Invoke(value);
+            if (value) _onCanSelectedEvent?.Invoke();
+            if (!value) _onCannotSelectEvent?.Invoke();
         }
     }
 }

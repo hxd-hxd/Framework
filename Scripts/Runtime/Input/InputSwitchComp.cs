@@ -28,5 +28,15 @@ namespace Framework.InputTool
                 }
             }
         }
+
+        public void OnAddInputTop()
+        {
+            InputScheduler.Instance.AddInputTop(this);
+        }
+
+        public void OnRemoveInputTop()
+        {
+            InputScheduler.Instance.RemoveInputTop(this);
+        }
     }
 }

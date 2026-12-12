@@ -8,6 +8,7 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Audio;
+using Framework.Sound;
 
 namespace Framework
 {
@@ -121,10 +122,8 @@ namespace Framework
     }
 #endif
 
-    /// <summary>
-    /// 音频管理器
-    /// </summary>
-    public class AudioManager : MonoSingleton<AudioManager>
+    /// <summary>音频管理器</summary>
+    public partial class AudioManager : MonoSingleton<AudioManager>
     {
         [SerializeField]
         internal SoundSettings _soundSettings = new SoundSettings();
@@ -137,8 +136,7 @@ namespace Framework
         [Tooltip("通用音源池")]
         internal AudioSourcePool _audioSourcePool = new AudioSourcePool();
 
-        public List<AudioClip> _bgmClips = new List<AudioClip>();
-        public List<AudioClip> _clips = new List<AudioClip>();
+        public AudioClipProviderBase _audioClipProvider;
 
         public SoundSettings soundSettings { get => _soundSettings; }
         public AudioSource audioSourceBGM
@@ -290,27 +288,42 @@ namespace Framework
 
         }
 
-        public AudioClip GetClipByName(string name)
+        public AudioClip GetClip(string id)
         {
-            var c = _clips.Find(x => x.name == name);
+            AudioClip c = null;
+            if (_audioClipProvider)
+            {
+                _audioClipProvider.TryGetAudio(id, out c);
+            }
             return c;
         }
 
         /// <summary>使用通用音源播放音效</summary>
-        public void Play(string name)
+        public void Play(string id)
         {
             if (!soundSwitch) return;
 
-            Play(GetClipByName(name));
+            Play(GetClip(id));
         }
 
-        /// <summary>使用通用音源播放音效</summary>
-        public void Play(int index)
+        /// <summary>使用通用音源指定物体播放 3d 音效
+        /// <para></para>2d、全局音效用 <see cref="Play(AudioClip)"/>
+        /// </summary>
+        public void Play(string id, GameObject source)
         {
             if (!soundSwitch) return;
 
-            var clip = _clips[index];
-            Play(clip);
+            Play(GetClip(id), source);
+        }
+
+        /// <summary>使用通用音源指定物体播放 3d 音效
+        /// <para></para>2d、全局音效用 <see cref="Play(AudioClip)"/>
+        /// </summary>
+        public void Play(string id, Vector3 position)
+        {
+            if (!soundSwitch) return;
+            var clip = GetClip(id);
+            Play(clip, position);
         }
 
         /// <summary>使用通用音源播放音效</summary>
@@ -325,17 +338,7 @@ namespace Framework
         /// <summary>使用通用音源指定物体播放 3d 音效
         /// <para></para>2d、全局音效用 <see cref="Play(AudioClip)"/>
         /// </summary>
-        public void Play(GameObject source, string name)
-        {
-            if (!soundSwitch) return;
-
-            Play(source, GetClipByName(name));
-        }
-
-        /// <summary>使用通用音源指定物体播放 3d 音效
-        /// <para></para>2d、全局音效用 <see cref="Play(AudioClip)"/>
-        /// </summary>
-        public void Play(GameObject source, AudioClip clip)
+        public void Play(AudioClip clip, GameObject source)
         {
             if (!soundSwitch) return;
 
@@ -359,17 +362,7 @@ namespace Framework
         /// <summary>使用通用音源指定物体播放 3d 音效
         /// <para></para>2d、全局音效用 <see cref="Play(AudioClip)"/>
         /// </summary>
-        public void Play(Vector3 position, string name)
-        {
-            if (!soundSwitch) return;
-            var clip = GetClipByName(name);
-            Play(position, clip);
-        }
-
-        /// <summary>使用通用音源指定物体播放 3d 音效
-        /// <para></para>2d、全局音效用 <see cref="Play(AudioClip)"/>
-        /// </summary>
-        public void Play(Vector3 position, AudioClip clip)
+        public void Play(AudioClip clip, Vector3 position)
         {
             if (!soundSwitch) return;
 
@@ -377,24 +370,17 @@ namespace Framework
         }
 
         /// <summary>播放背景音乐</summary>
-        public void PlayBGM(string name)
+        public void PlayBGM(string id)
         {
-            var clip = _bgmClips.Find(x => x.name == name);
-            if (clip)
+            AudioClip c = null;
+            if (_audioClipProvider)
             {
-                PlayBGM(clip);
+                _audioClipProvider.TryGetAudio(id, out c);
             }
-        }
-
-        /// <summary>通过索引播放背景音乐</summary>
-        public void PlayBGM(int index)
-        {
-            if (!_bgmClips.TryIndex(index, out var a))
+            if (c)
             {
-                _bgmClips.TryIndex(0, out a);
+                PlayBGM(c);
             }
-
-            PlayBGM(a);
         }
 
         /// <summary>播放 bgm</summary>
@@ -588,10 +574,7 @@ namespace Framework
             return a;
         }
 
-        /// <summary>
-        /// 取出
-        /// </summary>
-        /// <returns></returns>
+        /// <summary>取出</summary>
         public AudioSource PoolFetch()
         {
             AudioSource r = default;

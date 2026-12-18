@@ -32,7 +32,11 @@ namespace Framework.Prob
             get => _items;
             set
             {
-                if (!Equals(_items, value)) isDirty = true;
+                if (!Equals(_items, value))
+                {
+                    isDirty = true;
+                    isBindOwner = false;
+                }
                 _items = value;
             }
         }
@@ -41,7 +45,11 @@ namespace Framework.Prob
             get => _branchs;
             set
             {
-                if (!Equals(_branchs, value)) isDirty = true;
+                if (!Equals(_branchs, value))
+                {
+                    isDirty = true;
+                    isBindOwner = false;
+                }
                 _branchs = value;
             }
         }
@@ -107,7 +115,11 @@ namespace Framework.Prob
             get => _items;
             set
             {
-                if (!Equals(_items, value)) isDirty = true;
+                if (!Equals(_items, value))
+                {
+                    isDirty = true;
+                    isBindOwner = false;
+                }
                 _items = value;
             }
         }
@@ -116,7 +128,11 @@ namespace Framework.Prob
             get => _branchs;
             set
             {
-                if (!Equals(_branchs, value)) isDirty = true;
+                if (!Equals(_branchs, value))
+                {
+                    isDirty = true;
+                    isBindOwner = false;
+                }
                 _branchs = value;
             }
         }

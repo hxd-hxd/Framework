@@ -1,0 +1,70 @@
+using UnityEditor;
+
+namespace Framework.Editor
+{
+    /// <summary>
+    /// 表格数据。行、列都是索引，外壳不认识具体字段。
+    /// 做不到的操作让对应 Can* 返回 false，工具栏、菜单和工具头会把控件藏起来；方法体可以留空。
+    /// </summary>
+    public interface ITableModel
+    {
+        /// <summary>资产里已经有的行数。视图另外铺出来的虚行不算在内。</summary>
+        int RowCount { get; }
+
+        /// <summary>各行里最长的那一行的长度。短行和数据范围外的坐标 HasCell 为 false。</summary>
+        int ColumnCount { get; }
+
+        bool HasCell(int row, int column);
+
+        /// <summary>
+        /// 为 true 时，CreateCell 会把到达目标坐标所需的前缀下标也变成实格（列表扩容）。
+        /// 视图以 HasCell 为准，不要据此分叉绘制。
+        /// </summary>
+        bool CreateCellMaterializesPrefix { get; }
+
+        bool CanInsertRow { get; }
+        bool CanDeleteRow { get; }
+        bool CanMoveRow { get; }
+        bool CanDuplicateRow { get; }
+        bool CanInsertColumn { get; }
+        bool CanDeleteColumn { get; }
+        bool CanMoveColumn { get; }
+        bool CanCreateCell { get; }
+        bool CanClearCell { get; }
+        bool CanDeleteCell { get; }
+
+        void InsertRow(int index);
+        void DeleteRow(int row);
+        void MoveRow(int from, int to);
+        void DuplicateRow(int row);
+        void InsertColumn(int index);
+        void DeleteColumn(int column);
+        void MoveColumn(int from, int to);
+        void CreateCell(int row, int column);
+        void ClearCell(int row, int column);
+        void DeleteCell(int row, int column);
+    }
+
+    /// <summary>
+    /// 稀疏表。实现它的模型里，CreateCell 只创建传入的那一个坐标，不会把前缀下标变成实格。
+    /// 列表模型不要实现这个接口。这里只预留接口，不提供字典存储。
+    /// </summary>
+    public interface ISparseTableModel : ITableModel
+    {
+    }
+
+    /// <summary>
+    /// 可选的复制粘贴。外壳只在没有键盘焦点时把 Copy / Paste 交过来。
+    /// 焦点在字段上时不拦截，方便和检视面板互通。
+    /// </summary>
+    public interface ITableClipboard
+    {
+        bool CanCopy(int row, int column);
+        void Copy(int row, int column);
+
+        /// <summary>能否粘贴到当前焦点格。undoName 用来给撤销分组，例如「粘贴格子」或「粘贴属性」。</summary>
+        bool CanPaste(int row, int column, out string undoName);
+
+        void Paste(int row, int column);
+    }
+}

@@ -68,7 +68,6 @@ namespace Framework.Prob
                 // 计算百分比概率
                 float branchSumProb = branch.branchs.GetSumProbValue();// 上级分支的总概率
                 branchSumProb += branch.items.GetSumProbValue();// 是否包含所有概率项
-
                 float prob1 = probValue.FormatProb1(branchSumProb);
 
                 // 真实概率

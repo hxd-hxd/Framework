@@ -1,34 +1,21 @@
-﻿// -------------------------
+// -------------------------
 // 创建日期：2023/4/3 11:27:20
 // -------------------------
 
 using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace Framework.Extend
 {
     public static class ListExtend
     {
-        /// <summary>
-        /// 检查索引是否有效
-        /// </summary>
-        /// <typeparam name="T"></typeparam>
-        /// <param name="list"></param>
-        /// <param name="index"></param>
-        /// <returns></returns>
+        /// <summary>检查索引是否有效</summary>
         public static bool IndexValid<T>(this List<T> list, int index)
         {
             return list != null && list.Count > 0 && index >= 0 && index < list.Count;
         }
 
-        /// <summary>
-        /// 移动元素到指定的位置
-        /// </summary>
-        /// <typeparam name="T"></typeparam>
-        /// <param name="list"></param>
-        /// <param name="newIndex"></param>
-        /// <param name="item"></param>
+        /// <summary>移动元素到指定的位置</summary>
         public static void Move<T>(this List<T> list, int newIndex, T item)
         {
             if (!IndexValid(list, newIndex) || newIndex == list.IndexOf(item)) return;
@@ -36,13 +23,7 @@ namespace Framework.Extend
             list.Insert(newIndex, item);
         }
 
-        /// <summary>
-        /// 移动指定位置的元素到新位置
-        /// </summary>
-        /// <typeparam name="T"></typeparam>
-        /// <param name="list"></param>
-        /// <param name="newIndex"></param>
-        /// <param name="oldIndex"></param>
+        /// <summary>移动指定位置的元素到新位置</summary>
         public static void MoveIndex<T>(this List<T> list, int newIndex, int oldIndex)
         {
             if (newIndex == oldIndex) return;
@@ -61,14 +42,7 @@ namespace Framework.Extend
         }
 
 
-        /// <summary>
-        /// 尝试获取对应索引的元素
-        /// </summary>
-        /// <typeparam name="T"></typeparam>
-        /// <param name="list"></param>
-        /// <param name="index"></param>
-        /// <param name="value"></param>
-        /// <returns></returns>
+        /// <summary>尝试获取对应索引的元素</summary>
         public static bool TryIndex<T>(this List<T> list, int index, out T value)
         {
             value = default;
@@ -82,12 +56,7 @@ namespace Framework.Extend
             return true;
         }
 
-        /// <summary>
-        /// 尝试获取对应索引的元素
-        /// </summary>
-        /// <typeparam name="T"></typeparam>
-        /// <param name="list"></param>
-        /// <param name="index"></param>
+        /// <summary>尝试获取对应索引的元素</summary>
         /// <returns>对应索引的元素，非法索引则返回元素类型的默认值</returns>
         public static T TryIndex<T>(this List<T> list, int index)
         {
@@ -103,13 +72,7 @@ namespace Framework.Extend
             return value;
         }
 
-        /// <summary>
-        /// 尝试移除元素
-        /// </summary>
-        /// <typeparam name="T"></typeparam>
-        /// <param name="list"></param>
-        /// <param name="item"></param>
-        /// <returns></returns>
+        /// <summary>尝试移除元素</summary>
         public static bool TryRemove<T>(this List<T> list, T item)
         {
             if (!list.Contains(item))
@@ -119,13 +82,7 @@ namespace Framework.Extend
 
             return list.Remove(item);
         }
-        /// <summary>
-        /// 尝试移除对应索引的元素
-        /// </summary>
-        /// <typeparam name="T"></typeparam>
-        /// <param name="list"></param>
-        /// <param name="index"></param>
-        /// <returns></returns>
+        /// <summary>尝试移除对应索引的元素</summary>
         public static bool TryRemoveAt<T>(this List<T> list, int index)
         {
             //if (index >= 0 && index < list.Count)

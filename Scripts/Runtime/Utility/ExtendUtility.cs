@@ -632,48 +632,48 @@ namespace Framework
             if (c) c.text = value;
         }
 
-        /// <summary>
-        /// 尝试查找
-        /// </summary>
-        /// <typeparam name="T"></typeparam>
-        /// <param name="vs"></param>
-        /// <param name="condition"></param>
-        /// <param name="result"></param>
-        /// <returns></returns>
-        public static bool TryFind<T>(this IList<T> vs, Func<T, bool> condition, out T result)
-        {
-            bool found = false;
-            result = default;
-            foreach (var v in vs)
-            {
-                if (condition(v))
-                {
-                    result = v;
-                    found = true;
-                    break;
-                }
-            }
-            return found;
-        }
-        /// <summary>
-        /// 尝试索引
-        /// </summary>
-        /// <typeparam name="T"></typeparam>
-        /// <param name="vs"></param>
-        /// <param name="index"></param>
-        /// <param name="result"></param>
-        /// <returns></returns>
-        public static bool TryIndex<T>(this IList<T> vs, int index, out T result)
-        {
-            result = default(T);
-            if (index < 0 || index >= vs.Count)
-            {
-                return false;
-            }
+        ///// <summary>
+        ///// 尝试查找
+        ///// </summary>
+        ///// <typeparam name="T"></typeparam>
+        ///// <param name="vs"></param>
+        ///// <param name="condition"></param>
+        ///// <param name="result"></param>
+        ///// <returns></returns>
+        //public static bool TryFind<T>(this IList<T> vs, Func<T, bool> condition, out T result)
+        //{
+        //    bool found = false;
+        //    result = default;
+        //    foreach (var v in vs)
+        //    {
+        //        if (condition(v))
+        //        {
+        //            result = v;
+        //            found = true;
+        //            break;
+        //        }
+        //    }
+        //    return found;
+        //}
+        ///// <summary>
+        ///// 尝试索引
+        ///// </summary>
+        ///// <typeparam name="T"></typeparam>
+        ///// <param name="vs"></param>
+        ///// <param name="index"></param>
+        ///// <param name="result"></param>
+        ///// <returns></returns>
+        //public static bool TryIndex<T>(this IList<T> vs, int index, out T result)
+        //{
+        //    result = default(T);
+        //    if (index < 0 || index >= vs.Count)
+        //    {
+        //        return false;
+        //    }
 
-            result = vs[index];
-            return true;
-        }
+        //    result = vs[index];
+        //    return true;
+        //}
 
         public static T ToEnum<T>(this string v) where T : struct, Enum
         {

@@ -41,9 +41,8 @@ namespace Framework.Prob
             float pv = 0;
             for (int i = 0; i < probs.Count; i++)
             {
-                if (probs[i].probValue <= 0) continue;
-
-                pv += probs[i].probValue;
+                if (probs[i].IsValid())
+                    pv += probs[i].probValue;
             }
 
             return pv;

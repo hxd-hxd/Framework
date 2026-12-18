@@ -288,6 +288,11 @@ namespace Framework
 
         }
 
+        protected override void DontDestroyOnLoadVirtual()
+        {
+            //base.DontDestroyOnLoadVirtual();
+        }
+
         public AudioClip GetClip(string id)
         {
             AudioClip c = null;

@@ -28,7 +28,7 @@ namespace Framework.Prob
             }
         }
 
-        public float RealProb()
+        public virtual float RealProb()
         {
             if (owner == null) return probValue;
             float prob = 0;
@@ -44,7 +44,7 @@ namespace Framework.Prob
                 float prob1 = probValue.FormatProb1(branchSumProb);
 
                 // 真实概率
-                prob = prob * prob1;
+                prob *= prob1;
             }
             else
             {

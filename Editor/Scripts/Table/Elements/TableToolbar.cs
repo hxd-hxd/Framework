@@ -1,0 +1,294 @@
+using UnityEditor;
+using UnityEngine;
+
+namespace Framework.Editor
+{
+    /// <summary>
+    /// 表格上方的命令条，和行列工具头分开。
+    /// 模型不允许的操作不显示；当前没有选中目标时按钮仍在，只是不可点。排不下就换行。
+    /// 列宽、行高改的是整张表：确认后写到每一列、每一行，新建和虚格也用这个尺寸。
+    /// </summary>
+    public class TableToolbar
+    {
+        const float SizeFieldWidth = 52f;
+        const float SizeLabelGap = 2f;
+
+        static readonly GUIContent AddRowContent = new GUIContent("添加行", "在表尾新增一行，新格子填入默认项");
+        static readonly GUIContent AddColumnContent = new GUIContent("添加列", "给每一行追加一格，新格子填入默认项");
+        static readonly GUIContent DuplicateRowContent = new GUIContent("复制行", "复制选中行");
+        static readonly GUIContent DeleteRowContent = new GUIContent("删除行", "删除选中行");
+        static readonly GUIContent DeleteColumnContent = new GUIContent("删除列", "删除选中列（较短的行若没有这一列则不变）");
+        static readonly GUIContent ClearCellContent = new GUIContent("清空", "清空选中格的全部字段");
+        static readonly GUIContent ColumnWidthContent = new GUIContent("列宽", "把每一列设成这个宽度");
+        static readonly GUIContent RowHeightContent = new GUIContent("行高", "把每一行设成这个高度。不会低于格子内容所需的高度");
+
+        enum Command
+        {
+            AddRow,
+            AddColumn,
+            DuplicateRow,
+            DeleteRow,
+            DeleteColumn,
+            ClearCell,
+        }
+
+        struct Entry
+        {
+            public GUIContent Content;
+            public bool Enabled;
+            public Command Command;
+        }
+
+        float _width;
+
+        public virtual void OnGUI(TableContext context)
+        {
+            if (context == null || context.Model == null || context.View == null)
+                return;
+
+            ITableModel model = context.Model;
+            TableSelection selection = context.Selection;
+            int rowCount = model.RowCount;
+            int columnCount = model.ColumnCount;
+            int selectedRow = selection != null ? selection.FocusRow : -1;
+            int selectedColumn = selection != null ? selection.FocusColumn : -1;
+            bool hasRow = selectedRow >= 0 && selectedRow < rowCount;
+            bool hasColumn = selectedColumn >= 0 && selectedColumn < columnCount;
+            bool hasCell = hasRow && hasColumn && model.HasCell(selectedRow, selectedColumn);
+
+            Entry[] entries = Build(model, rowCount, hasRow, hasColumn, hasCell);
+            DrawWrapping(
+                context,
+                entries,
+                new GUIContent(rowCount + " 行 × " + columnCount + " 列"));
+        }
+
+        static Entry[] Build(ITableModel model, int rowCount, bool hasRow, bool hasColumn, bool hasCell)
+        {
+            int count = 0;
+            if (model.CanInsertRow)
+                count++;
+            if (model.CanInsertColumn)
+                count++;
+            if (model.CanDuplicateRow)
+                count++;
+            if (model.CanDeleteRow)
+                count++;
+            if (model.CanDeleteColumn)
+                count++;
+            if (model.CanClearCell)
+                count++;
+
+            Entry[] entries = new Entry[count];
+            int index = 0;
+            if (model.CanInsertRow)
+                entries[index++] = new Entry { Content = AddRowContent, Enabled = true, Command = Command.AddRow };
+            if (model.CanInsertColumn)
+                entries[index++] = new Entry { Content = AddColumnContent, Enabled = rowCount > 0, Command = Command.AddColumn };
+            if (model.CanDuplicateRow)
+                entries[index++] = new Entry { Content = DuplicateRowContent, Enabled = hasRow, Command = Command.DuplicateRow };
+            if (model.CanDeleteRow)
+                entries[index++] = new Entry { Content = DeleteRowContent, Enabled = hasRow, Command = Command.DeleteRow };
+            if (model.CanDeleteColumn)
+                entries[index++] = new Entry { Content = DeleteColumnContent, Enabled = hasColumn, Command = Command.DeleteColumn };
+            if (model.CanClearCell)
+                entries[index++] = new Entry { Content = ClearCellContent, Enabled = hasCell, Command = Command.ClearCell };
+            return entries;
+        }
+
+        void DrawWrapping(TableContext context, Entry[] entries, GUIContent sizeLabel)
+        {
+            GUIStyle buttonStyle = EditorStyles.miniButton;
+            GUIStyle labelStyle = EditorStyles.miniLabel;
+            float gap = buttonStyle.margin.horizontal;
+            if (gap < 2f)
+                gap = 4f;
+            float rowGap = buttonStyle.margin.vertical;
+            if (rowGap < 2f)
+                rowGap = 2f;
+            float height = buttonStyle.fixedHeight > 1f ? buttonStyle.fixedHeight : EditorGUIUtility.singleLineHeight;
+
+            int count = entries.Length;
+            float[] widths = new float[count];
+            for (int i = 0; i < count; i++)
+                widths[i] = buttonStyle.CalcSize(entries[i].Content).x;
+
+            float labelWidth = labelStyle.CalcSize(sizeLabel).x;
+            float sizeWidth = SizeBlockWidth(labelStyle, gap);
+            float width = _width > 1f ? _width : Mathf.Max(1f, context.ViewWidth);
+            int[] lineOf = new int[count];
+            int line = 0;
+            float used = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                if (used > 0f && used + gap + widths[i] > width)
+                {
+                    line++;
+                    used = 0f;
+                }
+
+                lineOf[i] = line;
+                used += (used > 0f ? gap : 0f) + widths[i];
+            }
+
+            int sizeLine = line;
+            float buttonUsedOnSizeLine = count > 0 ? used : 0f;
+            if (buttonUsedOnSizeLine > 0f && buttonUsedOnSizeLine + gap + sizeWidth > width)
+            {
+                sizeLine = line + 1;
+                buttonUsedOnSizeLine = 0f;
+            }
+
+            float sizeLineUsed = buttonUsedOnSizeLine;
+            if (sizeWidth > 0f)
+                sizeLineUsed += (buttonUsedOnSizeLine > 0f ? gap : 0f) + sizeWidth;
+
+            int labelLine = sizeLine;
+            if (!LineHasRoom(lineOf, widths, gap, width, labelWidth, labelLine, sizeLine, sizeLineUsed))
+                labelLine = LineHasRoom(lineOf, widths, gap, width, labelWidth, 0, sizeLine, sizeLineUsed) ? 0 : sizeLine + 1;
+
+            int lineCount = Mathf.Max(sizeLine, labelLine) + 1;
+            float totalHeight = lineCount * height + (lineCount - 1) * rowGap;
+            Rect area = GUILayoutUtility.GetRect(0f, totalHeight, GUILayout.ExpandWidth(true));
+            if (UnityEngine.Event.current.type == UnityEngine.EventType.Repaint && area.width > 1f && Mathf.Abs(area.width - _width) > 1f)
+            {
+                _width = area.width;
+                if (context.Repaint != null)
+                    context.Repaint();
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                float x = area.x;
+                for (int previous = 0; previous < i; previous++)
+                {
+                    if (lineOf[previous] != lineOf[i])
+                        continue;
+                    x += widths[previous] + gap;
+                }
+
+                Rect rect = new Rect(x, area.y + lineOf[i] * (height + rowGap), widths[i], height);
+                using (new EditorGUI.DisabledScope(!entries[i].Enabled))
+                {
+                    if (GUI.Button(rect, entries[i].Content, buttonStyle))
+                        Run(context.View, entries[i].Command);
+                }
+            }
+
+            float sizeX = area.x + buttonUsedOnSizeLine;
+            if (buttonUsedOnSizeLine > 0f)
+                sizeX += gap;
+            Rect sizeRect = new Rect(sizeX, area.y + sizeLine * (height + rowGap), sizeWidth, height);
+            DrawSizeBlock(context, sizeRect, labelStyle, gap);
+
+            float labelX = area.xMax - labelWidth;
+            if (labelX < area.x)
+                labelX = area.x;
+            Rect labelRect = new Rect(labelX, area.y + labelLine * (height + rowGap), labelWidth, height);
+            GUI.Label(labelRect, sizeLabel, labelStyle);
+        }
+
+        static float SizeBlockWidth(GUIStyle labelStyle, float gap)
+        {
+            return PairWidth(labelStyle, ColumnWidthContent) + gap + PairWidth(labelStyle, RowHeightContent);
+        }
+
+        static float PairWidth(GUIStyle labelStyle, GUIContent content)
+        {
+            return labelStyle.CalcSize(content).x + SizeLabelGap + SizeFieldWidth;
+        }
+
+        static void DrawSizeBlock(TableContext context, Rect rect, GUIStyle labelStyle, float gap)
+        {
+            if (context.Metrics == null)
+                return;
+
+            TableMetrics metrics = context.Metrics;
+            float x = rect.x;
+            x = DrawSizePair(context, x, rect.y, rect.height, labelStyle, ColumnWidthContent, Mathf.RoundToInt(metrics.DefaultColumnWidth), true);
+            DrawSizePair(context, x + gap, rect.y, rect.height, labelStyle, RowHeightContent, Mathf.RoundToInt(metrics.UniformRowHeight), false);
+        }
+
+        static float DrawSizePair(
+            TableContext context,
+            float x,
+            float y,
+            float height,
+            GUIStyle labelStyle,
+            GUIContent content,
+            int shown,
+            bool column)
+        {
+            float labelWidth = labelStyle.CalcSize(content).x;
+            GUI.Label(new Rect(x, y, labelWidth, height), content, labelStyle);
+            Rect field = new Rect(x + labelWidth + SizeLabelGap, y, SizeFieldWidth, height);
+            int indent = EditorGUI.indentLevel;
+            EditorGUI.indentLevel = 0;
+            int edited = EditorGUI.DelayedIntField(field, shown, EditorStyles.miniTextField);
+            EditorGUI.indentLevel = indent;
+            if (edited != shown)
+            {
+                if (column)
+                    context.Metrics.SetUniformColumnWidth(edited);
+                else
+                    context.Metrics.SetUniformRowHeight(edited);
+                if (context.Repaint != null)
+                    context.Repaint();
+            }
+
+            return field.xMax;
+        }
+
+        static void Run(TableView view, Command command)
+        {
+            switch (command)
+            {
+                case Command.AddRow:
+                    view.AddRow();
+                    break;
+                case Command.AddColumn:
+                    view.AddColumn();
+                    break;
+                case Command.DuplicateRow:
+                    view.DuplicateFocusedRow();
+                    break;
+                case Command.DeleteRow:
+                    view.DeleteFocusedRow();
+                    break;
+                case Command.DeleteColumn:
+                    view.DeleteFocusedColumn();
+                    break;
+                case Command.ClearCell:
+                    view.ClearFocusedCell();
+                    break;
+            }
+        }
+
+        static bool LineHasRoom(
+            int[] lineOf,
+            float[] widths,
+            float gap,
+            float width,
+            float labelWidth,
+            int line,
+            int sizeLine,
+            float sizeLineUsed)
+        {
+            float used = line == sizeLine ? sizeLineUsed : LineUsed(lineOf, widths, gap, line);
+            return width - used >= labelWidth + (used > 0f ? gap : 0f);
+        }
+
+        static float LineUsed(int[] lineOf, float[] widths, float gap, int line)
+        {
+            float used = 0f;
+            for (int i = 0; i < lineOf.Length; i++)
+            {
+                if (lineOf[i] != line)
+                    continue;
+                used += (used > 0f ? gap : 0f) + widths[i];
+            }
+
+            return used;
+        }
+    }
+}

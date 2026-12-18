@@ -52,16 +52,16 @@ namespace Framework.Prob
         bool RemoveBranch(TProbBranch branch);
 
         /// <summary>随机获取一个直属概率项</summary>
-        TProbItem GetRandmoDirectlyItem();
+        TProbItem GetRandomDirectlyItem();
 
         /// <summary>随机获取一个直属分支</summary>
-        TProbBranch GetRandmoDirectlyBranch();
+        TProbBranch GetRandomDirectlyBranch();
 
         /// <summary>随机获取一个直属分支的直属概率项</summary>
-        TProbItem GetRandmoDirectlyBranchItem();
+        TProbItem GetRandomDirectlyBranchItem();
 
         /// <summary>在所有内容中获取随机分支</summary>
-        TProbBranch GetRandmoBranch();
+        TProbBranch GetRandomBranch();
 
         /// <summary>在所有内容中获取随机项</summary>
         TProbItem GetRandomItem();

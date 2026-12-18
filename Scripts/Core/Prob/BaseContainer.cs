@@ -1,11 +1,10 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 
 namespace Framework.Prob
 {
     /// <summary>容器基类</summary>
-    public abstract class BaseContainer<TValue, TProbBranch, TProbItem> :
+    public abstract partial class BaseContainer<TValue, TProbBranch, TProbItem> :
         IContainer<TValue, TProbBranch, TProbItem>, ITypePoolObject
         where TProbBranch : BaseProbBranch<TValue, TProbBranch, TProbItem>
         where TProbItem : BaseProbItem<TValue, TProbBranch, TProbItem>
@@ -18,8 +17,12 @@ namespace Framework.Prob
         internal List<IProb> _validProbs = new List<IProb>();
         internal List<float> _probRanges = new List<float>();
 
+        bool _isBindOwner = false;
+
         public abstract IRandomProvider randomProvider { get; set; }
         public abstract bool isDirty { get; set; }
+
+        protected virtual bool isBindOwner { get => _isBindOwner; set => _isBindOwner = value; }
 
         List<IProb> IContainer<TValue, TProbBranch, TProbItem>.validProbs { get => _validProbs; set => _validProbs = value; }
 
@@ -30,7 +33,11 @@ namespace Framework.Prob
             get => _items ??= new List<TProbItem>();
             set
             {
-                if (!Equals(_items, value)) isDirty = true;
+                if (!Equals(_items, value))
+                {
+                    isDirty = true;
+                    isBindOwner = false;
+                }
                 _items = value;
             }
         }
@@ -39,7 +46,11 @@ namespace Framework.Prob
             get => _branchs ??= new List<TProbBranch>();
             set
             {
-                if (!Equals(_branchs, value)) isDirty = true;
+                if (!Equals(_branchs, value))
+                {
+                    isDirty = true;
+                    isBindOwner = false;
+                }
                 _branchs = value;
             }
         }
@@ -149,32 +160,36 @@ namespace Framework.Prob
             return true;
         }
 
-        public TProbItem GetRandmoDirectlyItem()
+        public TProbItem GetRandomDirectlyItem()
         {
+            OnBindOwner();
             TProbItem p = items.RandomProb(randomProvider);
             return p;
         }
 
-        public TProbBranch GetRandmoDirectlyBranch()
+        public TProbBranch GetRandomDirectlyBranch()
         {
+            OnBindOwner();
             return branchs.RandomProb(randomProvider);
         }
 
-        public TProbItem GetRandmoDirectlyBranchItem()
+        public TProbItem GetRandomDirectlyBranchItem()
         {
-            TProbBranch p = GetRandmoDirectlyBranch();
-            return p?.GetRandmoDirectlyItem();
+            OnBindOwner();
+            TProbBranch p = GetRandomDirectlyBranch();
+            return p?.GetRandomDirectlyItem();
         }
 
-        public TProbBranch GetRandmoBranch()
+        public TProbBranch GetRandomBranch()
         {
-            var b = GetRandmoDirectlyBranch();
+            OnBindOwner();
+            var b = GetRandomDirectlyBranch();
             while (b != null)
             {
                 bool next = randomProvider.RandomProbValue() <= 50 ? false : true;
                 if (next)
                 {
-                    var b1 = b.GetRandmoDirectlyBranch();
+                    var b1 = b.GetRandomDirectlyBranch();
                     if (b == b1) break;
                     b = b1;
                 }
@@ -182,9 +197,10 @@ namespace Framework.Prob
             return b;
         }
 
-        /// <summary>随机获取一个概率项的结果</summary>
+        /// <summary>随机获取一个概率项的结果，会在所有项和分支中随机</summary>
         public virtual TProbItem GetRandomItem()
         {
+            OnBindOwner();
             // 因为分支既可以有项也可以有下级分支，所以要在项和分支里共同随机
 
             TProbItem r = default;
@@ -211,18 +227,21 @@ namespace Framework.Prob
         /// <summary>随机获取一个概率项的结果</summary>
         public virtual TValue GetRandomValue()
         {
+            OnBindOwner();
             TProbItem p = GetRandomItem();
             return p == null ? default : p.value;
         }
 
         public float GetRealProb(TValue value)
         {
+            OnBindOwner();
             TProbItem probItem = FindItem(value);
             return probItem == null ? 0 : probItem.RealProb();
         }
 
         public TProbItem FindItem(TValue value)
         {
+            OnBindOwner();
             TProbItem p = items.Find((tpi) => tpi.value.Equals(value));
 
             if (p == null)
@@ -237,6 +256,7 @@ namespace Framework.Prob
 
         public TProbBranch FindBranch(Func<TProbBranch, bool> condition)
         {
+            OnBindOwner();
             TProbBranch branch = branchs.Find((b) => { return (bool)(condition?.Invoke(b)); });
             for (int i = 0; i < branchs.Count; i++)
             {
@@ -252,6 +272,7 @@ namespace Framework.Prob
         /// </summary>
         public virtual TProbBranch FindBranch(string path)
         {
+            OnBindOwner();
             string[] strs = path.Split('/');
             TProbBranch branch = this as TProbBranch;
 
@@ -271,22 +292,7 @@ namespace Framework.Prob
         /// <summary>如要读取保存后的数据，请在读取完之后调用此函数</summary>
         public virtual void OnReadAfter()
         {
-            for (int i = 0; i < items.Count; i++)
-            {
-                if (items[i] != null)
-                {
-                    items[i].owner = this;
-                }
-            }
-
-            for (int i = 0; i < branchs.Count; i++)
-            {
-                if (branchs[i] != null)
-                {
-                    branchs[i].owner = this;
-                    branchs[i].OnReadAfter();
-                }
-            }
+            OnBindOwner();
         }
 
         /// <summary>存在有效项，会递归查找子分支，有任意一个子分支存在有效项即可</summary>
@@ -328,6 +334,7 @@ namespace Framework.Prob
 
         public virtual void Clear()
         {
+            isBindOwner = false;
             if (items.Count > 0 || branchs.Count > 0) isDirty = true;
 
             foreach (var item in items)
@@ -346,9 +353,24 @@ namespace Framework.Prob
             TypePool.root.ReturnE(branchs);
         }
 
-        void ITypePoolObject.Clear()
+        /// <summary>绑定处理所属者</summary>
+        protected virtual void OnBindOwner()
         {
-            OnPoolClear();
+            if (isBindOwner) return;
+            foreach (var item in items)
+            {
+                if (item != null)
+                    item.owner = this;
+            }
+            foreach (var item in branchs)
+            {
+                if (item != null)
+                {
+                    item.owner = this;
+                    item.OnBindOwner();
+                }
+            }
+            isBindOwner = true;
         }
 
         protected virtual void OnPoolClear()
@@ -364,6 +386,11 @@ namespace Framework.Prob
             value.Add(t);
 
             return true;
+        }
+
+        void ITypePoolObject.Clear()
+        {
+            OnPoolClear();
         }
     }
 }

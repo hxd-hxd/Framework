@@ -15,7 +15,7 @@ namespace Framework.Prob
         [SerializeField]
         private string _value;
         [SerializeField]
-        private float _probValue = -1;
+        private float _probValue = 1;
         [SerializeField]
         private bool _enable = true;
 

@@ -7,7 +7,7 @@ namespace Framework.Table
     /// <summary>按字典存储的表格资产基类</summary>
     public abstract partial class TableDictAssetBase<T> : TableAssetBase<T>
     {
-        public abstract DictionarySerializable<int, DictionarySerializable<int, T>> datas { get; set; }
+        public abstract DictionarySerializable<int, TableRowDict<int, T>> datas { get; set; }
 
         public override T GetCellData(int row, int column)
         {
@@ -109,14 +109,14 @@ namespace Framework.Table
             if (datas == null) return;
             if (!datas.TryGetValue(row, out var rowData) || rowData == null)
             {
-                datas[row] = rowData = new DictionarySerializable<int, T>();
+                datas[row] = rowData = CreateRow();
             }
             rowData[column] = data;
         }
 
         // 可由用户自定义清理的行为，例如设置自定义值
         /// <summary>清理单元格数据</summary>
-        protected virtual bool CleanupCellData(DictionarySerializable<int, T> rowData, int key)
+        protected virtual bool CleanupCellData(TableRowDict<int, T> rowData, int key)
         {
             if (!rowData.ContainsKey(key)) return false;
             if (!IsValidData(rowData[key])) return false;
@@ -128,6 +128,11 @@ namespace Framework.Table
         protected virtual bool IsValidData(T data)
         {
             return !EqualityComparer<T>.Default.Equals(data, default);
+        }
+
+        protected TableRowDict<int, T> CreateRow()
+        {
+            return new TableRowDict<int, T>();
         }
 
         private bool InternalRemoveCellData(int row, int column, bool remove)

@@ -26,7 +26,7 @@ namespace Framework.Editor
                 return null;
 
             var settings = ScriptableObject.CreateInstance<TableSettingsAsset>();
-            settings.name = "settings";
+            settings.name = "设置";
             settings.settingsData = new TableSettingsData
             {
                 rowsHight = new DictionarySerializable<int, float>(),

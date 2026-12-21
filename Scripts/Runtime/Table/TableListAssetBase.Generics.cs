@@ -10,7 +10,7 @@ namespace Framework.Table
     public abstract partial class TableListAssetBase<T> : TableAssetBase<T>, ITable
     {
         /// <summary>数据</summary>
-        public abstract List<TableRow<List<T>>> datas { get; set; }
+        public abstract List<TableRowList<T>> datas { get; set; }
 
         public override T GetCellData(int row, int column)
         {
@@ -19,7 +19,7 @@ namespace Framework.Table
             column -= 1;
             if (datas.TryIndex(row, out var rowData))
             {
-                if (rowData.value.TryIndex(column, out var data))
+                if (rowData.TryIndex(column, out var data))
                 {
                     return data;
                 }
@@ -35,7 +35,7 @@ namespace Framework.Table
             column -= 1;
             if (datas.TryIndex(row, out var rowData))
             {
-                if (rowData.value.TryIndex(column, out data))
+                if (rowData.TryIndex(column, out data))
                 {
                     return true;
                 }
@@ -55,9 +55,9 @@ namespace Framework.Table
             if (row < 0 || row >= datas.Count) return false;
             if (datas.TryIndex(row, out var rowData))
             {
-                if (rowData != null && rowData.value.Count > 0)
+                if (rowData != null && rowData.Count > 0)
                 {
-                    for (int i = 0; i < rowData.value.Count; i++)
+                    for (int i = 0; i < rowData.Count; i++)
                     {
                         CleanupCellData(rowData.value, i);
                     }
@@ -99,7 +99,7 @@ namespace Framework.Table
             if (row < 0 || column < 0) return default;
             if (datas.TryIndex(row, out var rowData))
             {
-                if (rowData != null && column < rowData.value.Count)
+                if (rowData != null && column < rowData.Count)
                 {
                     if (IsValidData(rowData.value[column]))
                         return true;
@@ -116,7 +116,7 @@ namespace Framework.Table
             if (row < 0 || column < 0) return default;
             if (datas.TryIndex(row, out var rowData))
             {
-                if (rowData != null && column < rowData.value.Count)
+                if (rowData != null && column < rowData.Count)
                 {
                     return true;
                 }
@@ -172,9 +172,9 @@ namespace Framework.Table
             return true;
         }
 
-        protected TableRow<List<T>> CreateRow()
+        protected TableRowList<T> CreateRow()
         {
-            return new TableRow<List<T>>();
+            return new TableRowList<T>();
         }
 
         private bool InternalRemoveCellData(int row, int column, bool remove)
@@ -185,10 +185,10 @@ namespace Framework.Table
             if (column < 0) return default;
             if (datas.TryIndex(row, out var rowData))
             {
-                if (rowData != null && column < rowData.value.Count)
+                if (rowData != null && column < rowData.Count)
                 {
                     if (remove)
-                        rowData.value.RemoveAt(column);
+                        rowData.RemoveAt(column);
                     else
                         CleanupCellData(rowData.value, column);
                     return true;
@@ -206,10 +206,10 @@ namespace Framework.Table
             for (int i = 0; i < datas.Count; i++)
             {
                 var rowData = datas[i];
-                if (rowData == null || column >= rowData.value.Count) continue;
+                if (rowData == null || column >= rowData.Count) continue;
 
                 if (remove)
-                    rowData.value.RemoveAt(column);
+                    rowData.RemoveAt(column);
                 else
                     CleanupCellData(rowData.value, column);
 
@@ -231,7 +231,7 @@ namespace Framework.Table
             if (datas.TryIndex(row, out var rowData))
             {
                 if (rowData == null) datas[row] = rowData = CreateRow();
-                if (supplementReplaceData && rowData.value.Count > column)
+                if (supplementReplaceData && rowData.Count > column)
                 {
                     // 对应的单元格有数据，只需替换
                     // 由于涉及到使用的方案，这里不能直接退出，后续的补齐操作不会重复替换
@@ -245,9 +245,9 @@ namespace Framework.Table
                 IndexSupplement(datas, row, eIndex => CreateRow());
             }
 
-            //func_plan1();
+            func_plan1();
 
-            func_plan2();
+            //func_plan2();
 
             // 方案一：补齐本行的列
             void func_plan1()

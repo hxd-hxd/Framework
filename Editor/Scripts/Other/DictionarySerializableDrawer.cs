@@ -19,10 +19,15 @@ namespace Framework.Editor
     public class DictionarySerializableDrawer : PropertyDrawer
     {
         const float Gap = 4f;
+        const float ValueLeadFallback = 14f;
+        const bool ShiftValueContent = false;
         const float PairGap = 8f;
         const float MaxPageBody = 700f;
         const float PagerHeight = 22f;
         const float PageInset = 10f;
+        const float ListElementTopPadding = 4f;
+        const float ListElementBottomPadding = 4f;
+        const float ListElementSideInset = 1f;
         const float DragHandleWidth = 16f;
         static readonly int DragHint = "DictionarySerializableDrag".GetHashCode();
         const long FnvOffset = 1469598103934665603L;
@@ -553,20 +558,23 @@ namespace Framework.Editor
 
             float width = Mathf.Max(0f, (rect.width - Gap) * 0.5f);
             var keyRect = new Rect(rect.x, rect.y, width, rect.height);
-            var valueRect = new Rect(rect.x + width + Gap, rect.y, width, rect.height);
+            float valueX = rect.x + width + Gap + (ShiftValueContent ? ValueLead() : 0f);
+            float valueWidth = ShiftValueContent ? Mathf.Max(0f, rect.xMax - valueX) : width;
+            var valueRect = new Rect(valueX, rect.y, valueWidth, rect.height);
             var keyProp = keySource.Copy();
             var valueProp = valueSource.Copy();
             bool conflict = index < entry.conflictCount && entry.conflicts != null && index < entry.conflicts.Length && entry.conflicts[index];
 
             float labelWidth = EditorGUIUtility.labelWidth;
             Color background = GUI.backgroundColor;
-            EditorGUIUtility.labelWidth = Mathf.Max(40f, width * 0.45f);
             try
             {
+                EditorGUIUtility.labelWidth = Mathf.Max(40f, (ShiftValueContent ? keyRect.width : width) * 0.45f);
                 if (conflict)
                     GUI.backgroundColor = ConflictTint;
                 DrawPropertyContent(keyRect, keyProp, entry.keyInline, entry.keyCheckHidden, entry.keyForward, entry.fieldInfo);
                 GUI.backgroundColor = background;
+                EditorGUIUtility.labelWidth = Mathf.Max(40f, (ShiftValueContent ? valueRect.width : width) * 0.45f);
                 DrawPropertyContent(valueRect, valueProp, entry.valueInline, entry.valueCheckHidden, entry.valueForward, entry.fieldInfo);
             }
             finally
@@ -715,7 +723,7 @@ namespace Framework.Editor
             for (int i = start; i < end; i++)
                 body += RowHeight(entry, i);
             float pager = entry.pageCount > 1 ? PagerHeight : 0f;
-            return HeaderHeight(list) + body + pager + FooterHeight(list);
+            return HeaderHeight(list) + ListElementTopPadding + body + ListElementBottomPadding + pager + FooterHeight(list);
         }
 
         static float HeaderHeight(ReorderableList list)
@@ -777,7 +785,8 @@ namespace Framework.Editor
             headerContent.y += 1f;
             DrawHeader(headerContent);
 
-            float y = bodyRect.y;
+            float rowOrigin = bodyRect.y + ListElementTopPadding;
+            float y = rowOrigin;
             var mouse = UnityEngine.Event.current;
             float contentWidth = Mathf.Max(0f, bodyRect.width - PageInset * 2f - DragHandleWidth);
             int dragId = GUIUtility.GetControlID(DragHint, FocusType.Passive);
@@ -790,7 +799,7 @@ namespace Framework.Editor
             }
 
             if (dragging && entry.dragMoved)
-                entry.dragTo = PickDropIndex(entry, mouse.mousePosition.y, bodyRect.y, start, end);
+                entry.dragTo = PickDropIndex(entry, mouse.mousePosition.y, rowOrigin, start, end);
 
             if (GUIUtility.hotControl == dragId && mouse.type == UnityEngine.EventType.MouseUp)
             {
@@ -813,7 +822,7 @@ namespace Framework.Editor
                 mouse.Use();
             }
 
-            bool sliding = LayoutDragMotion(entry, mouse, bodyRect.y, start, end, dragging);
+            bool sliding = LayoutDragMotion(entry, mouse, rowOrigin, start, end, dragging);
             if (sliding)
                 RepaintInspector();
 
@@ -825,27 +834,30 @@ namespace Framework.Editor
                 float drawY = i < entry.animY.Length ? entry.animY[i] : y;
                 var handle = new Rect(bodyRect.x + PageInset, drawY, DragHandleWidth, rowHeight);
                 var row = new Rect(handle.xMax, drawY, contentWidth, rowHeight);
-                var background = new Rect(bodyRect.x, drawY, bodyRect.width, rowHeight);
-                var hit = new Rect(bodyRect.x + PageInset, y, DragHandleWidth, rowHeight);
-                if (mouse.type == UnityEngine.EventType.MouseDown && mouse.button == 0 && hit.Contains(mouse.mousePosition))
+                var background = ElementBackgroundRect(bodyRect, drawY, rowHeight);
+                var hit = new Rect(bodyRect.x + PageInset, drawY, DragHandleWidth, rowHeight);
+                var rowHit = new Rect(row.x, drawY, row.width, rowHeight);
+                bool pressed = mouse.rawType == UnityEngine.EventType.MouseDown && mouse.button == 0;
+                if (pressed && hit.Contains(mouse.mousePosition))
                 {
-                    list.index = i;
+                    if (list.index != i)
+                    {
+                        list.index = i;
+                        RepaintInspector();
+                    }
                     entry.dragFrom = i;
                     entry.dragTo = i;
                     entry.dragMoved = false;
                     entry.dragOrigin = mouse.mousePosition;
-                    entry.dragGrab = mouse.mousePosition.y - y;
+                    entry.dragGrab = mouse.mousePosition.y - drawY;
                     GUIUtility.hotControl = dragId;
-                    mouse.Use();
+                    if (mouse.type == UnityEngine.EventType.MouseDown)
+                        mouse.Use();
                 }
                 else if (mouse.type == UnityEngine.EventType.ContextClick && hit.Contains(mouse.mousePosition))
                 {
                     ShowMoveMenu(entry, list, i, count);
                     mouse.Use();
-                }
-                else if (mouse.type == UnityEngine.EventType.MouseDown && mouse.button == 0 && new Rect(row.x, y, row.width, rowHeight).Contains(mouse.mousePosition))
-                {
-                    list.index = i;
                 }
 
                 if (dragging && i == entry.dragFrom)
@@ -856,7 +868,8 @@ namespace Framework.Editor
                     continue;
                 }
 
-                defaults.DrawElementBackground(background, i, list.index == i, false, false);
+                bool selected = list.index == i;
+                defaults.DrawElementBackground(background, i, selected, selected, false);
                 if (mouse.type == UnityEngine.EventType.Repaint && defaults.draggingHandle != null)
                 {
                     var grip = new Rect(handle.x, drawY + 2f, DragHandleWidth, Mathf.Min(10f, rowHeight - 4f));
@@ -866,13 +879,25 @@ namespace Framework.Editor
 
                 EditorGUIUtility.AddCursorRect(hit, MouseCursor.MoveArrow);
                 DrawElement(id, row, i);
+
+                if (pressed && rowHit.Contains(mouse.mousePosition))
+                {
+                    if (list.index != i)
+                    {
+                        list.index = i;
+                        RepaintInspector();
+                    }
+                    if (mouse.type == UnityEngine.EventType.MouseDown)
+                        mouse.Use();
+                }
+
                 y += rowHeight;
             }
 
             if (hasFloating)
             {
                 float rowHeight = floating.height;
-                var background = new Rect(bodyRect.x, floating.y, bodyRect.width, rowHeight);
+                var background = ElementBackgroundRect(bodyRect, floating.y, rowHeight);
                 var handle = new Rect(bodyRect.x + PageInset, floating.y, DragHandleWidth, rowHeight);
                 if (mouse.type == UnityEngine.EventType.Repaint)
                 {
@@ -1044,6 +1069,15 @@ namespace Framework.Editor
                 : new Color(0f, 0f, 0f, 0.55f);
             s_menuHint.Draw(hint, MenuHintContent, false, false, false, false);
             GUI.color = previous;
+        }
+
+        static Rect ElementBackgroundRect(Rect bodyRect, float y, float height)
+        {
+            return new Rect(
+                bodyRect.x + ListElementSideInset,
+                y,
+                Mathf.Max(0f, bodyRect.width - ListElementSideInset * 2f),
+                height);
         }
 
         static int PickDropIndex(Entry entry, float mouseY, float originY, int start, int end)
@@ -1451,6 +1485,16 @@ namespace Framework.Editor
             {
                 return false;
             }
+        }
+
+        /// <summary>检视面板里折叠箭头会画到值区域左侧。内容右移这一段，标题位置不变。</summary>
+        static float ValueLead()
+        {
+            if (!EditorGUIUtility.hierarchyMode)
+                return 0f;
+
+            float outset = EditorStyles.foldout.padding.left - EditorStyles.label.padding.left;
+            return outset > 0f ? outset : ValueLeadFallback;
         }
 
         static void DrawHeader(Rect rect)

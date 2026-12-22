@@ -6,7 +6,7 @@ namespace Framework.Editor
     /// <summary>
     /// 表格上方的命令条，和行列工具头分开。
     /// 模型不允许的操作不显示；当前没有选中目标时按钮仍在，只是不可点。排不下就换行。
-    /// 列宽、行高改的是整张表：确认后写到每一列、每一行，新建和虚格也用这个尺寸。
+        /// 列宽、行高改的是默认设置：确认后清掉该轴全部专属设置，新建和虚格也用这个默认值。
     /// </summary>
     public class TableToolbar
     {
@@ -19,8 +19,14 @@ namespace Framework.Editor
         static readonly GUIContent DeleteRowContent = new GUIContent("删除行", "删除选中行");
         static readonly GUIContent DeleteColumnContent = new GUIContent("删除列", "删除选中列（较短的行若没有这一列则不变）");
         static readonly GUIContent ClearCellContent = new GUIContent("清空", "清空选中格的全部字段");
-        static readonly GUIContent ColumnWidthContent = new GUIContent("列宽", "把每一列设成这个宽度");
-        static readonly GUIContent RowHeightContent = new GUIContent("行高", "把每一行设成这个高度。不会低于格子内容所需的高度");
+        static readonly GUIContent ColumnWidthContent = new GUIContent("列宽", "清掉各列专属列宽，并把默认列宽设成这个值");
+        static readonly GUIContent RowHeightContent = new GUIContent("行高", "清掉各行专属行高，并把默认行高设成这个值");
+        static readonly GUIContent ForceDefaultContent = new GUIContent(
+            "强制设置",
+            "勾选后没有专属行高的行使用默认行高，不再被单元格内容高度抬高。");
+        static readonly GUIContent AlwaysShowContent = new GUIContent(
+            "始终显示输入框",
+            "打开后每个格子都显示可编辑字段。关闭后只有选中的格子显示输入框，滚动更顺。");
 
         enum Command
         {
@@ -61,6 +67,23 @@ namespace Framework.Editor
                 context,
                 entries,
                 new GUIContent(rowCount + " 行 × " + columnCount + " 列"));
+            DrawAlwaysShow(context);
+        }
+
+        static void DrawAlwaysShow(TableContext context)
+        {
+            TableCellView cell = context.View != null ? context.View.Cell : null;
+            if (cell == null)
+                return;
+
+            bool shown = cell.AlwaysShowFields;
+            bool next = EditorGUILayout.ToggleLeft(AlwaysShowContent, shown);
+            if (next == shown)
+                return;
+
+            cell.AlwaysShowFields = next;
+            if (context.Repaint != null)
+                context.Repaint();
         }
 
         static Entry[] Build(ITableModel model, int rowCount, bool hasRow, bool hasColumn, bool hasCell)
@@ -190,7 +213,18 @@ namespace Framework.Editor
 
         static float SizeBlockWidth(GUIStyle labelStyle, float gap)
         {
-            return PairWidth(labelStyle, ColumnWidthContent) + gap + PairWidth(labelStyle, RowHeightContent);
+            return PairWidth(labelStyle, ColumnWidthContent)
+                + gap + PairWidth(labelStyle, RowHeightContent)
+                + gap + ForceToggleWidth();
+        }
+
+        static float ForceToggleWidth()
+        {
+            GUIStyle style = EditorStyles.toggle;
+            float width = style.CalcSize(ForceDefaultContent).x;
+            if (width < 1f)
+                width = style.CalcSize(GUIContent.none).x + 4f + EditorStyles.miniLabel.CalcSize(ForceDefaultContent).x;
+            return width;
         }
 
         static float PairWidth(GUIStyle labelStyle, GUIContent content)
@@ -205,8 +239,25 @@ namespace Framework.Editor
 
             TableMetrics metrics = context.Metrics;
             float x = rect.x;
-            x = DrawSizePair(context, x, rect.y, rect.height, labelStyle, ColumnWidthContent, Mathf.RoundToInt(metrics.DefaultColumnWidth), true);
-            DrawSizePair(context, x + gap, rect.y, rect.height, labelStyle, RowHeightContent, Mathf.RoundToInt(metrics.UniformRowHeight), false);
+            x = DrawSizePair(context, x, rect.y, rect.height, labelStyle, ColumnWidthContent, Mathf.RoundToInt(metrics.ToolbarColumnWidth), true);
+            x = DrawSizePair(context, x + gap, rect.y, rect.height, labelStyle, RowHeightContent, Mathf.RoundToInt(metrics.ToolbarRowHeight), false);
+            DrawForceDefault(context, new Rect(x + gap, rect.y, ForceToggleWidth(), rect.height));
+        }
+
+        static void DrawForceDefault(TableContext context, Rect rect)
+        {
+            TableCellView cell = context.View != null ? context.View.Cell : null;
+            if (cell == null)
+                return;
+
+            bool shown = cell.ForceDefaultRowHeight;
+            bool next = GUI.Toggle(rect, shown, ForceDefaultContent);
+            if (next == shown)
+                return;
+
+            cell.ForceDefaultRowHeight = next;
+            if (context.Repaint != null)
+                context.Repaint();
         }
 
         static float DrawSizePair(

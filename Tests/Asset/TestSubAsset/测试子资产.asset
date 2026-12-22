@@ -1,0 +1,42 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &-5356615254722191340
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8422a3c20ac9f354ab8378dee3924417, type: 3}
+  m_Name: TestSubAsset
+  m_EditorClassIdentifier: 
+  str: 6
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 02ce7af8b93afc94e94de83b941d6996, type: 3}
+  m_Name: "\u6D4B\u8BD5\u5B50\u8D44\u4EA7"
+  m_EditorClassIdentifier: 
+  _subAsset: {fileID: -5356615254722191340}
+  _notAutoCreateSubAsset: {fileID: 3145942643679608318}
+--- !u!114 &3145942643679608318
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 577af61796be7f444bf74cd55d721261, type: 3}
+  m_Name: TestNotAutoCreateSubAsset
+  m_EditorClassIdentifier: 
+  str: 6

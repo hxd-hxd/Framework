@@ -53,6 +53,22 @@ namespace Framework.Editor
     {
     }
 
+    /// <summary>锯齿列表可以补齐较短的行。外壳只在实现了这个接口时显示对应菜单。</summary>
+    public interface ITablePadRows
+    {
+        bool IsRectangular();
+
+        void PadRows();
+    }
+
+    /// <summary>按编辑器行列取格子的序列化属性。行列从 0 开始。</summary>
+    public interface ISerializedCellSource
+    {
+        bool HasCell(int row, int column);
+
+        SerializedProperty GetCell(int row, int column);
+    }
+
     /// <summary>
     /// 可选的复制粘贴。外壳只在没有键盘焦点时把 Copy / Paste 交过来。
     /// 焦点在字段上时不拦截，方便和检视面板互通。
@@ -66,5 +82,18 @@ namespace Framework.Editor
         bool CanPaste(int row, int column, out string undoName);
 
         void Paste(int row, int column);
+    }
+
+    /// <summary>
+    /// 按格搬运数据。外壳只拿不透明快照，不认识具体字段。
+    /// 拖动替换、以后的整块复制都可以走这一套。
+    /// </summary>
+    public interface ITableCellTransfer
+    {
+        bool CanTransfer(int row, int column);
+
+        object Capture(int row, int column);
+
+        void Apply(int row, int column, object snapshot);
     }
 }

@@ -21,7 +21,7 @@ namespace Framework.Editor
     /// 绘制前调用 RefreshFields。字段顺序、标签、哪些字段进格子、清空时的特例，覆盖对应的受保护方法。
     /// 属性名默认是 items、items、defaultItem。
     /// </summary>
-    public class SerializedListTableModel : ITableModel
+    public class SerializedListTableModel : ITableModel, ITablePadRows, ISerializedCellSource
     {
         readonly List<TableField> _fields = new List<TableField>(8);
         readonly Dictionary<string, GUIContent> _labelCache = new Dictionary<string, GUIContent>();
@@ -33,7 +33,7 @@ namespace Framework.Editor
         bool _queryReady;
         int _fieldsTargetId;
         int _cellFieldCount;
-        float _cellLabelWidth = 52f;
+        float _cellLabelWidth = TableCellLayout.MinLabelWidth;
 
         public SerializedListTableModel()
         {
@@ -467,7 +467,7 @@ namespace Framework.Editor
 
             _fields.Clear();
             _cellFieldCount = 0;
-            _cellLabelWidth = 52f;
+            _cellLabelWidth = TableCellLayout.MinLabelWidth;
             _fieldsTargetId = targetId;
 
             SerializedProperty sample = SampleItem();
@@ -505,20 +505,20 @@ namespace Framework.Editor
             for (int i = 0; i < pending.Count; i++)
                 _fields.Add(pending[i]);
 
+            float widest = 0f;
             for (int i = 0; i < _fields.Count; i++)
             {
                 if (!_fields[i].ShowInCell)
                     continue;
 
                 _cellFieldCount++;
-                GUIContent label = _fields[i].Label ?? GUIContent.none;
-                float labelWidth = EditorStyles.label.CalcSize(label).x;
-                if (labelWidth > _cellLabelWidth)
-                    _cellLabelWidth = labelWidth;
+                float labelWidth = TableCellLayout.MeasureLabelWidth(_fields[i].Label ?? GUIContent.none);
+                if (labelWidth > widest)
+                    widest = labelWidth;
             }
 
-            if (_cellLabelWidth > 80f)
-                _cellLabelWidth = 80f;
+            if (widest > 0f)
+                _cellLabelWidth = TableCellLayout.ClampLabelWidth(widest);
         }
 
         public static int CountColumns(SerializedProperty rows, string cellsPropertyName)

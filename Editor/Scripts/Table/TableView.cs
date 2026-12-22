@@ -11,6 +11,7 @@ namespace Framework.Editor
     /// 数据范围之外仍画出虚格，铺满滚动区域，并至少多留一行、一列。滚到下边缘或右边缘时再追加约一屏。
     /// 回到起点，或往回滚超过一条后，视口用不到的虚格收掉，只留看得到的再加一条缓冲。横轴和纵轴同一套规则。
     /// 虚格可以选中。第一次点击只选中；再次点击已选中的焦点虚格才创建。复制、粘贴、清空和 Delete 要等 HasCell 变成 true。
+    /// 连续选中的格子只在最外围画包围框。矩形选区可以从边框拖走：默认移动，按住 Ctrl 复制；目标已有数据时先确认再替换。
     /// 每个表格默认带详情栏。不需要时把 <see cref="Detail"/> 设为 null。
     /// 视图宽度达到 760 时详情在右侧，否则在下方。展开且在右侧时，可拖拽分隔线改变详情宽度。
     /// </summary>
@@ -45,16 +46,18 @@ namespace Framework.Editor
         int _editColumn = -1;
         bool _editReady;
         int _contentGeneration;
+        Rect _bodyArea;
 
         const float DetailSideBySideWidth = 760f;
-        const float DetailDefaultWidth = 300f;
-        const float DetailMinWidth = 200f;
+        public const float DetailDefaultWidth = 200f;
+        public const float DetailMinWidth = 100f;
         const float DetailTableReserve = 160f;
         const float DetailCollapsedWidth = 22f;
         const float DetailSplitterThickness = 6f;
         const float DetailSplitterHotPad = 4f;
 
         float _detailWidth = DetailDefaultWidth;
+        bool _detailWidthNeedsSave;
         bool _detailSplitterHover;
         bool _detailSplitterDragging;
         int _detailSplitterId;
@@ -68,6 +71,8 @@ namespace Framework.Editor
             Selection = new TableSelection(Metrics);
             Pointer = new TablePointer(Metrics);
             Session = new TableEditSession();
+            SelectionChrome = new TableSelectionChrome();
+            RangeDrag = new TableRangeDrag(Selection, Metrics, SelectionChrome);
 
             Action repaint = () =>
             {
@@ -76,6 +81,7 @@ namespace Framework.Editor
             };
             Selection.Repaint = repaint;
             Pointer.Repaint = repaint;
+            RangeDrag.Repaint = repaint;
             Selection.Changed += HandleSelectionChanged;
             Session.AfterMutate = ClampSelection;
             Session.Repaint = repaint;
@@ -91,11 +97,30 @@ namespace Framework.Editor
         public TableToolHeader ColumnTool { get; set; }
         public TableToolbar Toolbar { get; set; }
         public ITableClipboard Clipboard { get; set; }
+        public ITableCellTransfer Transfer { get; set; }
 
         public TableMetrics Metrics { get; private set; }
         public TableSelection Selection { get; private set; }
         public TablePointer Pointer { get; private set; }
         public TableEditSession Session { get; private set; }
+        public TableSelectionChrome SelectionChrome { get; set; }
+        public TableRangeDrag RangeDrag { get; private set; }
+
+        /// <summary>右侧详情栏宽度。绘制时仍按当前窗口夹到最小宽度和上限之间。</summary>
+        public float DetailWidth
+        {
+            get { return _detailWidth; }
+            set { _detailWidth = value < DetailMinWidth ? DetailMinWidth : value; }
+        }
+
+        /// <summary>拖动分隔线结束后取走一次保存请求。没有待保存的宽度时返回 false。</summary>
+        public bool TakeDetailWidthSave()
+        {
+            if (!_detailWidthNeedsSave)
+                return false;
+            _detailWidthNeedsSave = false;
+            return true;
+        }
 
         public Action Repaint { get; set; }
 
@@ -123,6 +148,11 @@ namespace Framework.Editor
                     return true;
             }
 
+            if (RangeDrag != null && RangeDrag.Active)
+                return true;
+            if (PointerOverSelectionBorder(mouse))
+                return true;
+
             return _detailSplitterRect.height > 1f && _detailSplitterRect.Contains(mouse);
         }
 
@@ -132,7 +162,7 @@ namespace Framework.Editor
             get { return Pointer != null && Pointer.OverHeaders; }
         }
 
-        /// <summary>指针在可拖拽的分割线上，或正在拖这条线改尺寸时，需要连续重绘。含行列分隔线和详情栏竖线。</summary>
+        /// <summary>指针在可拖拽的分割线上，或正在拖这条线改尺寸时，需要连续重绘。含行头、列头分隔线和详情栏竖线。</summary>
         public bool PointerOverResize
         {
             get { return _detailSplitterHover || _detailSplitterDragging || (Pointer != null && Pointer.OverResize); }
@@ -155,6 +185,8 @@ namespace Framework.Editor
                 Selection.Clear();
             if (Pointer != null)
                 Pointer.EndDrag();
+            if (RangeDrag != null)
+                RangeDrag.EndDrag();
             ReleaseDetailSplitter();
             if (Detail != null)
                 Detail.ResetScroll();
@@ -176,13 +208,19 @@ namespace Framework.Editor
             if (Toolbar == null)
                 Toolbar = new TableToolbar();
 
-            Metrics.DefaultRowHeight = Cell.PreferredRowHeight;
+            Cell.SyncContent(_contentGeneration);
+            if (Cell.DeclaresContentRowHeight)
+                Metrics.SetDeclaredRowHeight(Cell.PreferredRowHeight, Cell.ContentRowHeightAsFloor);
+            else
+                Metrics.ClearDeclaredRowHeight();
+            Metrics.SetForceDefaultRowHeight(Cell.ForceDefaultRowHeight);
             _viewRowCount = HoldFill(_viewRowCount, CommittedLineCount(Model.RowCount, _viewportHeight, Metrics.UniformRowHeight, _rowExtent));
             _viewColumnCount = HoldFill(_viewColumnCount, CommittedLineCount(Model.ColumnCount, _viewportWidth, Metrics.DefaultColumnWidth, _columnExtent));
             Selection.Clamp(_viewRowCount, _viewColumnCount);
             Selection.SetViewSize(_viewRowCount, _viewColumnCount);
             Metrics.EnsureColumns(Model.ColumnCount);
             Metrics.EnsureRows(Model.RowCount);
+            RefreshHoleOnlyRows();
             BindContext(viewWidth);
             DrawArranged(viewWidth, expand);
         }
@@ -239,7 +277,7 @@ namespace Framework.Editor
                     return;
                 int focusColumn = Selection.FocusColumn;
                 Model.InsertRow(index);
-                Metrics.InsertRowSize(index, Metrics.UniformRowHeight);
+                Metrics.InsertRowSize(index);
                 int columns = Model.ColumnCount;
                 if (focusColumn < 0 || focusColumn >= columns)
                     focusColumn = columns > 0 ? 0 : -1;
@@ -259,7 +297,7 @@ namespace Framework.Editor
                     return;
                 int focusRow = Selection.FocusRow >= 0 ? Selection.FocusRow : 0;
                 Model.InsertColumn(index);
-                Metrics.InsertColumnSize(index, Metrics.DefaultColumnWidth);
+                Metrics.InsertColumnSize(index);
                 Selection.SetOnlyCell(focusRow, index);
             });
         }
@@ -294,10 +332,9 @@ namespace Framework.Editor
             {
                 if (Model == null || !Model.CanDuplicateRow || row < 0 || row >= Model.RowCount)
                     return;
-                float height = Metrics.RowHeight(row);
                 int column = Selection.FocusColumn;
                 Model.DuplicateRow(row);
-                Metrics.InsertRowSize(row, height);
+                Metrics.DuplicateRowSize(row);
                 Selection.SetOnlyCell(row, column);
             });
         }
@@ -360,6 +397,168 @@ namespace Framework.Editor
                     return;
                 Model.DeleteCell(row, column);
             });
+        }
+
+        bool PointerOverSelectionBorder(Vector2 mouse)
+        {
+            if (RangeDrag == null || SelectionChrome == null || Transfer == null)
+                return false;
+            if (!RangeDrag.CanStart(true))
+                return false;
+
+            Rect viewport = Pointer != null ? Pointer.ScrollViewport : default(Rect);
+            if (viewport.width <= 1f || viewport.height <= 1f || !viewport.Contains(mouse))
+                return false;
+
+            Rect origin = new Rect(
+                viewport.x - _scroll.x + _bodyArea.x,
+                viewport.y - _scroll.y + _bodyArea.y,
+                _bodyArea.width,
+                _bodyArea.height);
+            return RangeDrag.HitBorder(mouse, origin);
+        }
+
+        void ApplyRangeDrop(TableRangeDrag.Drop drop)
+        {
+            if (Model == null || Transfer == null || Selection == null)
+                return;
+
+            if (DestHasForeignData(drop) &&
+                !EditorUtility.DisplayDialog("替换格子", "此处已有数据，是否替换它？", "确定", "取消"))
+                return;
+
+            string undoName = drop.Copy ? "复制格子" : "移动格子";
+            Mutate(undoName, false, () => ApplyRangeDropNow(drop));
+        }
+
+        bool DestHasForeignData(TableRangeDrag.Drop drop)
+        {
+            for (int row = drop.DestRowMin; row <= drop.DestRowMax; row++)
+            {
+                for (int column = drop.DestColumnMin; column <= drop.DestColumnMax; column++)
+                {
+                    if (!Model.HasCell(row, column))
+                        continue;
+                    if (row >= drop.SrcRowMin && row <= drop.SrcRowMax &&
+                        column >= drop.SrcColumnMin && column <= drop.SrcColumnMax)
+                        continue;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        void ApplyRangeDropNow(TableRangeDrag.Drop drop)
+        {
+            int rows = drop.SrcRowMax - drop.SrcRowMin + 1;
+            int columns = drop.SrcColumnMax - drop.SrcColumnMin + 1;
+            if (rows <= 0 || columns <= 0)
+                return;
+
+            object[] snapshots = new object[rows * columns];
+            bool[] hadCell = new bool[rows * columns];
+            for (int r = 0; r < rows; r++)
+            {
+                for (int c = 0; c < columns; c++)
+                {
+                    int srcRow = drop.SrcRowMin + r;
+                    int srcColumn = drop.SrcColumnMin + c;
+                    int index = r * columns + c;
+                    hadCell[index] = Model.HasCell(srcRow, srcColumn);
+                    if (hadCell[index] && Transfer.CanTransfer(srcRow, srcColumn))
+                        snapshots[index] = Transfer.Capture(srcRow, srcColumn);
+                }
+            }
+
+            for (int r = 0; r < rows; r++)
+            {
+                for (int c = 0; c < columns; c++)
+                {
+                    int destRow = drop.DestRowMin + r;
+                    int destColumn = drop.DestColumnMin + c;
+                    int index = r * columns + c;
+                    WriteDroppedCell(destRow, destColumn, hadCell[index], snapshots[index]);
+                }
+            }
+
+            if (!drop.Copy)
+            {
+                for (int r = 0; r < rows; r++)
+                {
+                    for (int c = 0; c < columns; c++)
+                    {
+                        int srcRow = drop.SrcRowMin + r;
+                        int srcColumn = drop.SrcColumnMin + c;
+                        if (srcRow >= drop.DestRowMin && srcRow <= drop.DestRowMax &&
+                            srcColumn >= drop.DestColumnMin && srcColumn <= drop.DestColumnMax)
+                            continue;
+                        ClearDroppedSource(srcRow, srcColumn);
+                    }
+                }
+            }
+
+            Selection.SelectRange(
+                drop.DestRowMin,
+                drop.DestColumnMin,
+                drop.DestRowMax,
+                drop.DestColumnMax,
+                drop.FocusRow,
+                drop.FocusColumn);
+            NotifyContentChanged();
+        }
+
+        void WriteDroppedCell(int row, int column, bool sourceHadCell, object snapshot)
+        {
+            if (sourceHadCell)
+            {
+                if (!Model.HasCell(row, column))
+                {
+                    if (!Model.CanCreateCell)
+                        return;
+                    Model.CreateCell(row, column);
+                }
+
+                if (Model.HasCell(row, column) && snapshot != null)
+                    Transfer.Apply(row, column, snapshot);
+                return;
+            }
+
+            ClearDroppedSource(row, column);
+        }
+
+        void ClearDroppedSource(int row, int column)
+        {
+            if (!Model.HasCell(row, column))
+                return;
+            if (Model.CanClearCell)
+                Model.ClearCell(row, column);
+            else if (Model.CanDeleteCell)
+                Model.DeleteCell(row, column);
+        }
+
+        /// <summary>记下哪些行至少有一个实格。整行都是虚格时，行高改走默认设置。</summary>
+        void RefreshHoleOnlyRows()
+        {
+            if (Metrics == null || Model == null)
+                return;
+
+            int rowCount = Model.RowCount;
+            int columnCount = Model.ColumnCount;
+            Metrics.EnsureRows(rowCount);
+            for (int row = 0; row < rowCount; row++)
+            {
+                bool hasReal = false;
+                for (int column = 0; column < columnCount; column++)
+                {
+                    if (!Model.HasCell(row, column))
+                        continue;
+                    hasReal = true;
+                    break;
+                }
+
+                Metrics.SetRowHasRealCell(row, hasReal);
+            }
         }
 
         void BindContext(float viewWidth)
@@ -603,6 +802,7 @@ namespace Framework.Editor
             Pointer.EnsureHeaderRects(rowCount, columnCount);
             Pointer.RefreshHover(UnityEngine.Event.current.mousePosition, _scroll, rowCount, columnCount);
             Pointer.HandleWheel(ref _scroll);
+            HandleCellWheel(rowCount, columnCount);
             Pointer.BeginResizeHoverScan();
             Pointer.BeginInsertHoverScan();
 
@@ -663,6 +863,14 @@ namespace Framework.Editor
 
             DrawFrozenHeaders(rowCount, columnCount, headerBand, rowSlot, scrollRect, haveScrollRect, live);
             Selection.SetHitGeometry(_scroll, Pointer.ColumnHeaderView, Pointer.RowHeaderView, Pointer.ScrollViewport);
+            if (RangeDrag != null)
+            {
+                RangeDrag.Update(ref _scroll);
+                TableRangeDrag.Drop drop;
+                if (RangeDrag.TryTakeDrop(out drop))
+                    ApplyRangeDrop(drop);
+            }
+
             Pointer.UpdateReorder((column, from, to) =>
             {
                 if (Model == null || from < 0 || to < 0)
@@ -677,7 +885,8 @@ namespace Framework.Editor
                     MoveRow(from, to, "移动行", false);
                 }
             });
-            Selection.UpdateDrag(Model, (row, column) => CreateCell(row, column, "创建格子", false));
+            if (RangeDrag == null || !RangeDrag.Active)
+                Selection.UpdateDrag(Model, (row, column) => CreateCell(row, column, "创建格子", false));
             Pointer.EndResizeHoverScan();
             Pointer.EndInsertHoverScan();
         }
@@ -692,6 +901,12 @@ namespace Framework.Editor
                 contentHeight,
                 GUILayout.Width(stripWidth),
                 GUILayout.Height(contentHeight));
+            _bodyArea = area;
+            if (RangeDrag != null)
+            {
+                RangeDrag.AllocateControl();
+                RangeDrag.HandlePress(area, RangeDrag.CanStart(Transfer != null));
+            }
 
             int rowStart = _visibleRowStart;
             int rowEnd = _visibleRowEnd;
@@ -720,7 +935,7 @@ namespace Framework.Editor
                     DrawDataCell(r, c, new Rect(x, y, columnWidth, rowHeight), exists);
                     x += columnWidth;
                     Rect line = new Rect(x, y, TableMetrics.GridLine, rowHeight);
-                    PaintVerticalGridLine(line, c);
+                    PaintVerticalGridLine(line, c, false);
                     if (Pointer.IsResizeDividerDragging(c, true))
                     {
                         emphasizedVertical = line;
@@ -736,7 +951,7 @@ namespace Framework.Editor
                 if (visibleWidth > 0f)
                 {
                     Rect rowLine = new Rect(xOrigin, y, visibleWidth, TableMetrics.GridLine);
-                    PaintHorizontalGridLine(rowLine, r);
+                    PaintHorizontalGridLine(rowLine, r, false);
                     if (Pointer.IsResizeDividerDragging(r, false))
                     {
                         emphasizedHorizontal = rowLine;
@@ -749,6 +964,30 @@ namespace Framework.Editor
 
             if (hasEmphasizedHorizontal)
                 DrawEmphasizedDivider(emphasizedHorizontal, false);
+
+            DrawSelectionChrome(area, rowStart, rowEnd, columnStart, columnEnd);
+        }
+
+        void DrawSelectionChrome(Rect area, int rowStart, int rowEnd, int columnStart, int columnEnd)
+        {
+            if (SelectionChrome == null || Selection == null)
+                return;
+
+            SelectionChrome.DrawSelection(Selection, Metrics, area, rowStart, rowEnd, columnStart, columnEnd);
+            if (RangeDrag != null && RangeDrag.CanStart(Transfer != null))
+            {
+                Rect bounds;
+                if (RangeDrag.TrySelectionBounds(area, out bounds))
+                    SelectionChrome.AddBorderCursor(bounds);
+            }
+
+            if (RangeDrag == null || !RangeDrag.Dragging)
+                return;
+
+            Rect dest;
+            if (RangeDrag.TryDestBounds(area, out dest))
+                SelectionChrome.DrawDropPreview(dest);
+            SelectionChrome.DrawTooltip(UnityEngine.Event.current.mousePosition, RangeDrag.Tooltip);
         }
 
         /// <summary>
@@ -797,6 +1036,43 @@ namespace Framework.Editor
             return count - 1;
         }
 
+        /// <summary>指针停在内容溢出的默认格子上时，滚轮只滚格子，不带动整张表。</summary>
+        void HandleCellWheel(int rowCount, int columnCount)
+        {
+            UnityEngine.Event current = UnityEngine.Event.current;
+            if (current == null || current.type != UnityEngine.EventType.ScrollWheel)
+                return;
+            if (Cell == null || Model == null)
+                return;
+
+            Rect viewport = Pointer.ScrollViewport;
+            if (viewport.width <= 1f || viewport.height <= 1f || !viewport.Contains(current.mousePosition))
+                return;
+
+            float localX = current.mousePosition.x - viewport.x + _scroll.x;
+            float localY = current.mousePosition.y - viewport.y + _scroll.y;
+            int column = LineIndexAt(localX, columnCount, true);
+            int row = LineIndexAt(localY, rowCount, false);
+            if (row < 0 || column < 0 || row >= rowCount || column >= columnCount)
+                return;
+            if (!Model.HasCell(row, column))
+                return;
+
+            Rect rect = new Rect(
+                viewport.x - _scroll.x + Metrics.ColumnOffset(column),
+                viewport.y - _scroll.y + Metrics.RowOffset(row),
+                Metrics.ColumnWidth(column),
+                Metrics.RowHeight(row));
+            if (!rect.Contains(current.mousePosition))
+                return;
+
+            _context.Row = row;
+            _context.Column = column;
+            _context.Rect = rect;
+            _context.Exists = true;
+            Cell.TryHandleWheel(_context);
+        }
+
         void DrawDataCell(int row, int column, Rect rect, bool exists)
         {
             _context.Row = row;
@@ -809,7 +1085,8 @@ namespace Framework.Editor
 
             bool blocked = Cell.BlocksSelection(_context);
             bool onField = exists && Cell.PointerOnField(_context);
-            Selection.PressCell(rect, row, column, blocked, onField);
+            if (RangeDrag == null || !RangeDrag.Active)
+                Selection.PressCell(rect, row, column, blocked, onField);
 
             UnityEngine.Event current = UnityEngine.Event.current;
             if (current.type == UnityEngine.EventType.MouseDown && current.button == 1 && rect.Contains(current.mousePosition))
@@ -827,13 +1104,6 @@ namespace Framework.Editor
                 Cell.OnGUI(_context);
             else
                 Cell.OnGUIEmpty(_context);
-
-            if (Selection.IsCellSelected(row, column))
-            {
-                bool focus = row == Selection.FocusRow && column == Selection.FocusColumn;
-                float alpha = !exists || focus ? 1f : 0.45f;
-                TableChrome.DrawBorder(rect, new Color(0.35f, 0.62f, 1f, alpha));
-            }
         }
 
         void DrawFrozenHeaders(
@@ -1116,7 +1386,7 @@ namespace Framework.Editor
 
                 x += columnWidth;
                 Rect line = new Rect(x, TableMetrics.GridLine, TableMetrics.GridLine, TableMetrics.ColHeaderHeight);
-                PaintVerticalGridLine(line, c);
+                PaintVerticalGridLine(line, c, true);
                 if (Pointer.IsResizeDividerDragging(c, true))
                 {
                     emphasizedVertical = line;
@@ -1142,7 +1412,7 @@ namespace Framework.Editor
             for (int r = start; r < end; r++)
             {
                 float rowHeight = Metrics.RowHeight(r);
-                PaintVerticalGridLine(new Rect(0f, y, TableMetrics.GridLine, rowHeight), -1);
+                PaintVerticalGridLine(new Rect(0f, y, TableMetrics.GridLine, rowHeight), -1, false);
                 Rect rect = new Rect(TableMetrics.GridLine, y, TableMetrics.RowHeaderWidth, rowHeight);
                 if (_storeFrozenRects)
                     Pointer.SetRowHeaderRect(r, ToFrozenSpace(Pointer.RowHeaderView, rect));
@@ -1162,10 +1432,10 @@ namespace Framework.Editor
                 RowHeader.OnGUI(_context);
                 Pointer.DrawDragMarker(rect, r, false);
 
-                PaintVerticalGridLine(new Rect(right, y, TableMetrics.GridLine, rowHeight), -1);
+                PaintVerticalGridLine(new Rect(right, y, TableMetrics.GridLine, rowHeight), -1, false);
                 y += rowHeight;
                 Rect line = new Rect(0f, y, viewWidth, TableMetrics.GridLine);
-                PaintHorizontalGridLine(line, r);
+                PaintHorizontalGridLine(line, r, true);
                 if (Pointer.IsResizeDividerDragging(r, false))
                 {
                     emphasizedHorizontal = line;
@@ -1179,22 +1449,22 @@ namespace Framework.Editor
                 DrawEmphasizedDivider(emphasizedHorizontal, false);
         }
 
-        void PaintVerticalGridLine(Rect rect, int resizeColumn)
+        void PaintVerticalGridLine(Rect rect, int resizeColumn, bool allowResize)
         {
             EditorGUI.DrawRect(rect, TableChrome.GridLineColor());
             if (resizeColumn >= 0 && Pointer.IsResizeDividerDragging(resizeColumn, true))
                 DrawEmphasizedDivider(rect, true);
-            if (resizeColumn >= 0)
+            if (allowResize && resizeColumn >= 0)
                 Pointer.HandleResize(rect, resizeColumn, true, TableMetrics.MinColumnWidth, TableMetrics.MaxColumnWidth);
         }
 
-        void PaintHorizontalGridLine(Rect rect, int resizeRow)
+        void PaintHorizontalGridLine(Rect rect, int resizeRow, bool allowResize)
         {
             EditorGUI.DrawRect(rect, TableChrome.GridLineColor());
             if (resizeRow >= 0 && Pointer.IsResizeDividerDragging(resizeRow, false))
                 DrawEmphasizedDivider(rect, false);
-            if (resizeRow >= 0)
-                Pointer.HandleResize(rect, resizeRow, false, Metrics.DefaultRowHeight, TableMetrics.MaxRowHeight);
+            if (allowResize && resizeRow >= 0)
+                Pointer.HandleResize(rect, resizeRow, false, TableMetrics.MinRowHeight, TableMetrics.MaxRowHeight);
         }
 
         void DrawEmphasizedDivider(Rect line, bool vertical)
@@ -1296,10 +1566,13 @@ namespace Framework.Editor
             _context.Column = column;
             GenericMenu menu = new GenericMenu();
             bool any = ColumnHeader != null && ColumnHeader.PopulateMenu(menu, _context);
-            AddColumnStructure(menu, column, any);
+            any = AddColumnStructure(menu, column, any);
+            AddColumnSizeMenu(menu, column, any);
             if (onColumnMenuPopulated != null)
                 onColumnMenuPopulated(menu, _context);
             AddPadRows(menu);
+            if (menu.GetItemCount() == 0)
+                menu.AddDisabledItem(new GUIContent("设置列宽"));
             menu.ShowAsContext();
         }
 
@@ -1310,10 +1583,13 @@ namespace Framework.Editor
             _context.Column = 0;
             GenericMenu menu = new GenericMenu();
             bool any = RowHeader != null && RowHeader.PopulateMenu(menu, _context);
-            AddRowStructure(menu, row, any, true);
+            any = AddRowStructure(menu, row, any, true);
+            AddRowSizeMenu(menu, row, any);
             if (onRowMenuPopulated != null)
                 onRowMenuPopulated(menu, _context);
             AddPadRows(menu);
+            if (menu.GetItemCount() == 0)
+                menu.AddDisabledItem(new GUIContent("设置行高"));
             menu.ShowAsContext();
         }
 
@@ -1441,16 +1717,90 @@ namespace Framework.Editor
             return any;
         }
 
+        void AddRowSizeMenu(GenericMenu menu, int row, bool any)
+        {
+            if (menu == null || Metrics == null || row < 0)
+                return;
+            if (any)
+                menu.AddSeparator("");
+            menu.AddItem(new GUIContent("设置行高"), false, () => OpenRowHeightWindow(row));
+            if (Metrics.HasExclusiveRowHeight(row))
+                menu.AddItem(new GUIContent("清除行高"), false, () => ClearExclusiveRowHeight(row));
+            else
+                menu.AddDisabledItem(new GUIContent("清除行高"));
+        }
+
+        void AddColumnSizeMenu(GenericMenu menu, int column, bool any)
+        {
+            if (menu == null || Metrics == null || column < 0)
+                return;
+            if (any)
+                menu.AddSeparator("");
+            menu.AddItem(new GUIContent("设置列宽"), false, () => OpenColumnWidthWindow(column));
+            if (Metrics.HasExclusiveColumnWidth(column))
+                menu.AddItem(new GUIContent("清除列宽"), false, () => ClearExclusiveColumnWidth(column));
+            else
+                menu.AddDisabledItem(new GUIContent("清除列宽"));
+        }
+
+        void OpenRowHeightWindow(int row)
+        {
+            if (Metrics == null || row < 0)
+                return;
+            float current = Metrics.RowHeight(row);
+            TableSizeEditWindow.Open("设置行高", "行高", current, TableMetrics.MinRowHeight, TableMetrics.MaxRowHeight, height =>
+            {
+                if (Metrics == null)
+                    return;
+                Metrics.SetRowHeight(row, height);
+                if (Repaint != null)
+                    Repaint();
+            });
+        }
+
+        void OpenColumnWidthWindow(int column)
+        {
+            if (Metrics == null || column < 0)
+                return;
+            float current = Metrics.ColumnWidth(column);
+            TableSizeEditWindow.Open("设置列宽", "列宽", current, TableMetrics.MinColumnWidth, TableMetrics.MaxColumnWidth, width =>
+            {
+                if (Metrics == null)
+                    return;
+                Metrics.SetColumnWidth(column, width);
+                if (Repaint != null)
+                    Repaint();
+            });
+        }
+
+        void ClearExclusiveRowHeight(int row)
+        {
+            if (Metrics == null)
+                return;
+            Metrics.ClearRowHeight(row);
+            if (Repaint != null)
+                Repaint();
+        }
+
+        void ClearExclusiveColumnWidth(int column)
+        {
+            if (Metrics == null)
+                return;
+            Metrics.ClearColumnWidth(column);
+            if (Repaint != null)
+                Repaint();
+        }
+
         /// <summary>锯齿列表长短不一时，右键可以补齐较短的行。别的模型没有这一项。</summary>
         void AddPadRows(GenericMenu menu)
         {
-            SerializedListTableModel list = Model as SerializedListTableModel;
+            ITablePadRows list = Model as ITablePadRows;
             if (list == null || menu == null)
                 return;
 
             if (menu.GetItemCount() > 0)
                 menu.AddSeparator("");
-            if (list.RowCount > 0 && !list.IsRectangular())
+            if (Model.RowCount > 0 && !list.IsRectangular())
                 menu.AddItem(new GUIContent("补齐较短的行"), false, () => Session.Defer("补齐行", list.PadRows));
             else
                 menu.AddDisabledItem(new GUIContent("补齐较短的行"));
@@ -1472,11 +1822,12 @@ namespace Framework.Editor
             if (current.type != UnityEngine.EventType.KeyDown)
                 return;
 
-            if (IsArrowKey(current.keyCode) && !current.alt && !current.control && !current.command && !current.shift)
+            if (IsArrowKey(current.keyCode) && !current.alt)
             {
-                Selection.Move(current.keyCode, _viewRowCount, _viewColumnCount);
+                Selection.Move(current.keyCode, _viewRowCount, _viewColumnCount, current.control || current.command, current.shift);
                 RevealSelection();
                 GUIUtility.keyboardControl = 0;
+                EditorGUIUtility.editingTextField = false;
                 current.Use();
                 if (Repaint != null)
                     Repaint();
@@ -1637,7 +1988,7 @@ namespace Framework.Editor
                 if (Detail != null)
                 {
                     EditorGUILayout.Space(6f);
-                    Detail.DrawBelow(_context);
+                    Detail.DrawBelow(_context, viewWidth);
                 }
 
                 if (Detail != null)
@@ -1695,7 +2046,10 @@ namespace Framework.Editor
             UnityEngine.Event current = UnityEngine.Event.current;
             bool owns = GUIUtility.hotControl == id || (_detailSplitterId != 0 && GUIUtility.hotControl == _detailSplitterId);
             if (_detailSplitterDragging && !owns)
+            {
                 _detailSplitterDragging = false;
+                _detailWidthNeedsSave = true;
+            }
 
             bool pointerDown = current.type == UnityEngine.EventType.MouseDown || current.rawType == UnityEngine.EventType.MouseDown;
             bool pointerDrag = current.type == UnityEngine.EventType.MouseDrag || current.rawType == UnityEngine.EventType.MouseDrag;
@@ -1727,6 +2081,7 @@ namespace Framework.Editor
                 if (GUIUtility.hotControl == id || GUIUtility.hotControl == _detailSplitterId)
                     GUIUtility.hotControl = 0;
                 _detailSplitterDragging = false;
+                _detailWidthNeedsSave = true;
                 current.Use();
                 if (Repaint != null)
                     Repaint();
@@ -1762,6 +2117,8 @@ namespace Framework.Editor
             if (_detailSplitterId != 0 && GUIUtility.hotControl == _detailSplitterId)
                 GUIUtility.hotControl = 0;
             bool wasHot = _detailSplitterHover || _detailSplitterDragging;
+            if (_detailSplitterDragging)
+                _detailWidthNeedsSave = true;
             _detailSplitterDragging = false;
             _detailSplitterHover = false;
             _detailSplitterId = 0;

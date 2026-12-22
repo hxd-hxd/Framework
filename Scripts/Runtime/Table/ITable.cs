@@ -5,6 +5,30 @@ namespace Framework.Table
     /// <summary>表格接口</summary>
     public interface ITable
     {
+        /// <summary>行数</summary>
+        int rowCount { get; }
+
+        /// <summary>列数</summary>
+        int columnCount { get; }
+
+        /// <summary>已有行里最小的行键。没有行时为 0。行键从 1 开始。</summary>
+        int minRow { get; }
+
+        /// <summary>已有行里最大的行键。没有行时为 0。行键从 1 开始。</summary>
+        int maxRow { get; }
+
+        /// <summary>已有格子里最小的列键。没有列时为 0。列键从 1 开始。</summary>
+        int minColumn { get; }
+
+        /// <summary>已有格子里最大的列键。没有列时为 0。列键从 1 开始。</summary>
+        int maxColumn { get; }
+
+        /// <summary>收集已有行键。会先清空 <paramref name="keys"/>。</summary>
+        void CollectRowKeys(List<int> keys);
+
+        /// <summary>收集某一行已有的列键。会先清空 <paramref name="keys"/>。行键从 1 开始。</summary>
+        void CollectColumnKeys(int row, List<int> keys);
+
         /// <summary>获取单元格数据
         /// <para>行、列均从 1 开始</para>
         /// </summary>

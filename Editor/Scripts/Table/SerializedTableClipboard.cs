@@ -624,18 +624,18 @@ namespace Framework.Editor
     /// 序列化格子的复制粘贴。快照是静态的，检视面板和独立窗口可以互贴；
     /// 同时写入 Unity 剪贴板，才能和字段右键的 Copy / Paste 互通。
     /// </summary>
-    public sealed class SerializedTableClipboard : ITableClipboard
+    public sealed class SerializedTableClipboard : ITableClipboard, ITableCellTransfer
     {
         static TableClipboardKind _kind;
         static PropertySnapshot _propertySnapshot;
         static string _propertyRelativePath;
         static string _clipboardBuffer;
 
-        readonly SerializedListTableModel _model;
+        readonly ISerializedCellSource _model;
         readonly TableSelection _selection;
         string _editedRelativePath;
 
-        public SerializedTableClipboard(SerializedListTableModel model, TableSelection selection)
+        public SerializedTableClipboard(ISerializedCellSource model, TableSelection selection)
         {
             _model = model;
             _selection = selection;
@@ -712,6 +712,32 @@ namespace Framework.Editor
 
             StoreClipboard(cell, TableClipboardKind.Cell, null);
             return true;
+        }
+
+        public bool CanTransfer(int row, int column)
+        {
+            return _model != null && _model.HasCell(row, column) && _model.GetCell(row, column) != null;
+        }
+
+        public object Capture(int row, int column)
+        {
+            if (_model == null || !_model.HasCell(row, column))
+                return null;
+            SerializedProperty cell = _model.GetCell(row, column);
+            if (cell == null)
+                return null;
+            return PropertySnapshot.Capture(cell);
+        }
+
+        public void Apply(int row, int column, object snapshot)
+        {
+            PropertySnapshot captured = snapshot as PropertySnapshot;
+            if (captured == null || _model == null || !_model.HasCell(row, column))
+                return;
+            SerializedProperty cell = _model.GetCell(row, column);
+            if (cell == null)
+                return;
+            captured.ApplyTo(cell);
         }
 
         public bool CopyRelative(int row, int column, string relativePath)

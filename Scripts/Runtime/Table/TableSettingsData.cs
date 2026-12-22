@@ -13,13 +13,31 @@ namespace Framework.Table
         private bool _tableDetailViewOpen;
 
         [SerializeField]
-        private float _defaultRowHight = 46, _defaultColumnWidth = 180;
+        private float _tableDetailViewWidth = 200;
+
+        [SerializeField]
+        private bool _alwaysShowFields = true;
+
+        [SerializeField]
+        private bool _forceDefaultRowHeight;
+
+        [SerializeField]
+        private float _defaultRowHight = 46, _defaultColumnWidth = 150;
 
         [SerializeField]
         private DictionarySerializable<int, float> _rowsHight, _columnsWidth;
 
         /// <summary>详情视图是否打开</summary>
         public bool tableDetailViewOpen { get => _tableDetailViewOpen; set => _tableDetailViewOpen = value; }
+
+        /// <summary>详情栏宽度。旧设置没有这项时为 0，编辑器按默认宽度处理。</summary>
+        public float tableDetailViewWidth { get => _tableDetailViewWidth; set => _tableDetailViewWidth = value; }
+
+        /// <summary>是否始终显示格子输入框</summary>
+        public bool alwaysShowFields { get => _alwaysShowFields; set => _alwaysShowFields = value; }
+
+        /// <summary>勾选后默认行高优先于单元格内容高度</summary>
+        public bool forceDefaultRowHeight { get => _forceDefaultRowHeight; set => _forceDefaultRowHeight = value; }
 
         /// <summary>默认行高</summary>
         public float defaultRowHight { get => _defaultRowHight; set => _defaultRowHight = value; }

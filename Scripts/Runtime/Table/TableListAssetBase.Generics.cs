@@ -7,10 +7,74 @@ namespace Framework.Table
 {
     // 作为稠密表格实现方案
     /// <summary>按列表存储的表格资产基类</summary>
-    public abstract partial class TableListAssetBase<T> : TableAssetBase<T>, ITable
+    public abstract partial class TableListAssetBase<T> : TableAssetBase<T>
     {
         /// <summary>数据</summary>
         public abstract List<TableRowList<T>> datas { get; set; }
+
+        /// <summary>为 true 时，写格子会把已有各行都补到目标列。当前默认只补当前行。</summary>
+        protected virtual bool PadAllRows => false;
+
+        public override int rowCount { get => datas == null ? 0 : datas.Count; }
+
+        public override int minRow => ScanRowExtent(true);
+
+        public override int maxRow => ScanRowExtent(false);
+
+        public override int minColumn
+        {
+            get
+            {
+                ScanColumns(out int min, out _);
+                return min;
+            }
+        }
+
+        public override int maxColumn
+        {
+            get
+            {
+                ScanColumns(out _, out int max);
+                return max;
+            }
+        }
+
+        public override void CollectRowKeys(List<int> keys)
+        {
+            if (keys == null) return;
+            keys.Clear();
+            if (datas == null) return;
+            for (int i = 0; i < datas.Count; i++)
+                keys.Add(i + 1);
+        }
+
+        public override void CollectColumnKeys(int row, List<int> keys)
+        {
+            if (keys == null) return;
+            keys.Clear();
+            if (datas == null) return;
+            int index = row - 1;
+            if (index < 0 || index >= datas.Count) return;
+            CollectRowColumnKeys(datas[index], keys);
+        }
+
+        public override int columnCount
+        {
+            get
+            {
+                if (datas == null) return 0;
+                int max = 0;
+                // 方案一：找出最长的一列
+                foreach (var row in datas)
+                {
+                    if (row != null && max < row.Count) max = row.Count;
+                }
+
+                // 方案二：待实现，每次改动列时计算并缓存，频繁调用此属性时方案二更好
+
+                return max;
+            }
+        }
 
         public override T GetCellData(int row, int column)
         {
@@ -223,7 +287,8 @@ namespace Framework.Table
         /// </summary>
         private void InternalSetCellData(int row, int column, T data, bool supplementReplaceData)
         {
-            if (datas == null) return;
+            if (datas == null)
+                datas = new List<TableRowList<T>>();
             row -= 1;
             column -= 1;
             if (row < 0 || column < 0) return;
@@ -245,44 +310,132 @@ namespace Framework.Table
                 IndexSupplement(datas, row, eIndex => CreateRow());
             }
 
-            func_plan1();
+            if (PadAllRows)
+                PadEveryRow(row, column, data, supplementReplaceData);
+            else
+                PadCurrentRow(row, column, data, supplementReplaceData);
 
-            //func_plan2();
+        }
 
-            // 方案一：补齐本行的列
-            void func_plan1()
+        /// <summary>只把当前行补到目标列。</summary>
+        void PadCurrentRow(int row, int column, T data, bool supplementReplaceData)
+        {
+            if (!datas.TryIndex(row, out var rowData))
+                return;
+            if (rowData == null) datas[row] = rowData = CreateRow();
+            IndexSupplement(rowData.value, column, eIndex =>
             {
-                if (datas.TryIndex(row, out var rowData))
+                if (supplementReplaceData && eIndex == column)
+                    return data;
+                return CreateData();
+            });
+        }
+
+        /// <summary>把已有每一行都补到目标列。</summary>
+        void PadEveryRow(int row, int column, T data, bool supplementReplaceData)
+        {
+            for (int i = 0; i < datas.Count; i++)
+            {
+                var rowData = datas[i];
+                if (rowData == null) datas[i] = rowData = CreateRow();
+                IndexSupplement(rowData.value, column, eIndex =>
                 {
-                    if (rowData == null) datas[row] = rowData = CreateRow();
-                    IndexSupplement(rowData.value, column, eIndex =>
-                    {
-                        if (supplementReplaceData && eIndex == column)
-                        {
-                            return data;
-                        }
-                        return CreateData();
-                    });
+                    if (supplementReplaceData && i == row && eIndex == column)
+                        return data;
+                    return CreateData();
+                });
+            }
+        }
+
+        int ScanRowExtent(bool minimum)
+        {
+            if (datas == null || datas.Count == 0)
+                return 0;
+            bool any = false;
+            int extent = 0;
+            for (int i = 0; i < datas.Count; i++)
+            {
+                int key = i + 1;
+                if (!any)
+                {
+                    extent = key;
+                    any = true;
+                    continue;
+                }
+                if (minimum)
+                {
+                    if (key < extent) extent = key;
+                }
+                else if (key > extent)
+                {
+                    extent = key;
                 }
             }
+            return any ? extent : 0;
+        }
 
-            // 方案二：补齐每一行的列
-            void func_plan2()
+        void ScanColumns(out int min, out int max)
+        {
+            min = 0;
+            max = 0;
+            if (datas == null || datas.Count == 0)
+                return;
+            if (PadAllRows && TryScanAlignedColumns(out min, out max))
+                return;
+
+            bool any = false;
+            for (int i = 0; i < datas.Count; i++)
+                IncludeRowColumns(datas[i], ref any, ref min, ref max);
+        }
+
+        /// <summary>各行长度一致时只扫一行。长度不一致则退回全表扫描。</summary>
+        bool TryScanAlignedColumns(out int min, out int max)
+        {
+            min = 0;
+            max = 0;
+            int length = -1;
+            for (int i = 0; i < datas.Count; i++)
             {
-                for (int i = 0; i < datas.Count; i++)
-                {
-                    var rowData = datas[i];
-                    if (rowData == null) datas[i] = rowData = CreateRow();
-                    IndexSupplement(rowData.value, column, eIndex =>
-                    {
-                        if (supplementReplaceData && i == row && eIndex == column)
-                        {
-                            return data;
-                        }
-                        return CreateData();
-                    });
-                }
+                int count = datas[i] == null ? 0 : datas[i].Count;
+                if (length < 0)
+                    length = count;
+                else if (count != length)
+                    return false;
             }
+
+            if (length <= 0)
+                return true;
+
+            bool any = false;
+            IncludeRowColumns(datas[0], ref any, ref min, ref max);
+            return true;
+        }
+
+        static void IncludeRowColumns(TableRowList<T> row, ref bool any, ref int min, ref int max)
+        {
+            if (row == null || row.value == null)
+                return;
+            for (int c = 0; c < row.Count; c++)
+            {
+                int key = c + 1;
+                if (!any)
+                {
+                    min = key;
+                    max = key;
+                    any = true;
+                    continue;
+                }
+                if (key < min) min = key;
+                if (key > max) max = key;
+            }
+        }
+
+        static void CollectRowColumnKeys(TableRowList<T> row, List<int> keys)
+        {
+            if (row == null || row.value == null)
+                return;
+            for (int c = 0; c < row.Count; c++)
+                keys.Add(c + 1);
         }
     }
 }

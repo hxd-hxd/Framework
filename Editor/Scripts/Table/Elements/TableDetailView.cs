@@ -18,6 +18,18 @@ namespace Framework.Editor
         /// <summary>前缀标签和输入框之间现有的空隙。和 EditorGUI 的前缀间距一致。</summary>
         const float PropertyLabelGap = 2f;
 
+        /// <summary>EditorGUILayout 控件最小宽度里，标签和字段之间的间距。</summary>
+        const float DetailControlSpacing = 5f;
+
+        /// <summary>详情栏 helpBox 左右内边距的大约合计。</summary>
+        const float DetailBoxPad = 12f;
+
+        /// <summary>窄栏时仍留给输入框的最小宽度。</summary>
+        const float DetailFieldMinWidth = 16f;
+
+        /// <summary>展开且带滚动条时，从面板宽度里扣掉的滚动条宽度。</summary>
+        const float DetailScrollBarWidth = 16f;
+
         static readonly GUIContent CollapseContent = new GUIContent("▼", "收起格子详情");
         static readonly GUIContent ExpandContent = new GUIContent("▶", "展开格子详情");
         static readonly GUIContent CreateContent = new GUIContent("创建此格");
@@ -28,6 +40,10 @@ namespace Framework.Editor
         Vector2 _scroll;
         bool _expanded;
         Action _deferred;
+        float _panelWidth;
+        float _savedLabelWidth;
+        float _savedFieldWidth;
+        bool _detailLayoutPushed;
 
         public ITableDetailPropertySource Properties { get; set; }
 
@@ -39,6 +55,18 @@ namespace Framework.Editor
             get { return _expanded; }
         }
 
+        /// <summary>当前详情栏的布局宽度。属性名列宽按这块宽度的一半封顶。</summary>
+        protected float PanelWidth
+        {
+            get { return _panelWidth; }
+        }
+
+        /// <summary>恢复保存过的展开状态，不触发重绘。</summary>
+        public void RestoreExpanded(bool expanded)
+        {
+            _expanded = expanded;
+        }
+
         public void ResetScroll()
         {
             _scroll = Vector2.zero;
@@ -47,6 +75,7 @@ namespace Framework.Editor
         public void DrawBeside(TableContext context, bool expand, float width)
         {
             _deferred = null;
+            _panelWidth = width;
             int indent = EditorGUI.indentLevel;
             EditorGUI.indentLevel = 0;
             try
@@ -62,7 +91,8 @@ namespace Framework.Editor
                 }
                 else
                 {
-                    EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.Width(width), GUILayout.ExpandHeight(expand));
+                    PushDetailLayoutWidths(width, expand);
+                    EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.Width(width), GUILayout.MaxWidth(width), GUILayout.ExpandHeight(expand));
                     DrawHeader(context);
                     if (expand)
                         _scroll = EditorGUILayout.BeginScrollView(_scroll, GUILayout.ExpandHeight(true));
@@ -75,18 +105,21 @@ namespace Framework.Editor
             }
             finally
             {
+                PopDetailLayoutWidths();
                 EditorGUI.indentLevel = indent;
             }
         }
 
         /// <summary>窄屏时铺满宽度，跟着内容增高，不占表格的纵向剩余空间。</summary>
-        public void DrawBelow(TableContext context)
+        public void DrawBelow(TableContext context, float width)
         {
             _deferred = null;
+            _panelWidth = width;
             int indent = EditorGUI.indentLevel;
             EditorGUI.indentLevel = 0;
             try
             {
+                PushDetailLayoutWidths(width, false);
                 EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.ExpandWidth(true));
                 DrawHeader(context);
                 if (_expanded)
@@ -95,8 +128,36 @@ namespace Framework.Editor
             }
             finally
             {
+                PopDetailLayoutWidths();
                 EditorGUI.indentLevel = indent;
             }
+        }
+
+        /// <summary>
+        /// EditorGUILayout 的标签控件最小宽度是 labelWidth + fieldWidth + 间距。
+        /// 独立窗口里默认大约 205，详情栏再窄也会被撑住。按当前面板宽度收紧这两项。
+        /// </summary>
+        void PushDetailLayoutWidths(float width, bool scroll)
+        {
+            _savedLabelWidth = EditorGUIUtility.labelWidth;
+            _savedFieldWidth = EditorGUIUtility.fieldWidth;
+            _detailLayoutPushed = true;
+
+            float inner = Mathf.Max(0f, width - DetailBoxPad - (scroll ? DetailScrollBarWidth : 0f));
+            float label = Mathf.Min(_savedLabelWidth, inner * 0.5f);
+            float field = Mathf.Min(_savedFieldWidth, Mathf.Max(DetailFieldMinWidth, inner - label - DetailControlSpacing));
+            EditorGUIUtility.labelWidth = Mathf.Max(0f, label);
+            EditorGUIUtility.fieldWidth = Mathf.Max(1f, field);
+        }
+
+        void PopDetailLayoutWidths()
+        {
+            if (!_detailLayoutPushed)
+                return;
+
+            _detailLayoutPushed = false;
+            EditorGUIUtility.labelWidth = _savedLabelWidth;
+            EditorGUIUtility.fieldWidth = _savedFieldWidth;
         }
 
         /// <summary>布局组都结束后再执行创建、清空、删除或需要扩容的属性写入。</summary>

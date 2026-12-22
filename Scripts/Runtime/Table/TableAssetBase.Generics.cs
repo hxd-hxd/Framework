@@ -5,8 +5,9 @@ using System.Collections.Generic;
 namespace Framework.Table
 {
     /// <summary>表格资产基类</summary>
-    public abstract partial class TableAssetBase<T> : TableAssetBase, ITable
+    public abstract partial class TableAssetBase<T> : TableAssetBase
     {
+        public override Type CellType => typeof(T);
         /// <summary>获取单元格数据
         /// <para>行、列均从 1 开始</para>
         /// </summary>
@@ -25,7 +26,7 @@ namespace Framework.Table
         /// <summary>创建数据</summary>
         public virtual T CreateData()
         {
-            return Activator.CreateInstance<T>();
+            return TableCellValues.CreateEmpty<T>();
         }
 
         #region 泛型方法

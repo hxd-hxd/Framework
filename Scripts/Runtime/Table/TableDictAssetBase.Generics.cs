@@ -9,6 +9,54 @@ namespace Framework.Table
     {
         public abstract DictionarySerializable<int, TableRowDict<int, T>> datas { get; set; }
 
+        public override int rowCount { get => datas == null ? 0 : datas.Count; }
+
+        public override int minRow => ScanRowExtent(true);
+
+        public override int maxRow => ScanRowExtent(false);
+
+        public override int minColumn => ScanColumnExtent(true);
+
+        public override int maxColumn => ScanColumnExtent(false);
+
+        public override void CollectRowKeys(List<int> keys)
+        {
+            if (keys == null) return;
+            keys.Clear();
+            if (datas == null) return;
+            foreach (var item in datas)
+                keys.Add(item.Key);
+        }
+
+        public override void CollectColumnKeys(int row, List<int> keys)
+        {
+            if (keys == null) return;
+            keys.Clear();
+            if (datas == null || !datas.TryGetValue(row, out var rowData) || rowData == null)
+                return;
+            foreach (var cell in rowData)
+                keys.Add(cell.Key);
+        }
+
+        public override int columnCount
+        {
+            get
+            {
+                if (datas == null) return 0;
+                int max = 0;
+                // 方案一：找出最长的一列
+                foreach (var item in datas)
+                {
+                    var row = item.Value;
+                    if (row != null && max < row.Count) max = row.Count;
+                }
+
+                // 方案二：待实现，每次改动列时计算并缓存，频繁调用此属性时方案二更好
+
+                return max;
+            }
+        }
+
         public override T GetCellData(int row, int column)
         {
             if (datas == null) return default;
@@ -106,7 +154,7 @@ namespace Framework.Table
 
         public override void SetCellData(int row, int column, T data)
         {
-            if (datas == null) return;
+            EnsureDatas();
             if (!datas.TryGetValue(row, out var rowData) || rowData == null)
             {
                 datas[row] = rowData = CreateRow();
@@ -133,6 +181,69 @@ namespace Framework.Table
         protected TableRowDict<int, T> CreateRow()
         {
             return new TableRowDict<int, T>();
+        }
+
+        void EnsureDatas()
+        {
+            if (datas == null)
+                datas = new DictionarySerializable<int, TableRowDict<int, T>>();
+        }
+
+        int ScanRowExtent(bool minimum)
+        {
+            if (datas == null || datas.Count == 0) return 0;
+            bool any = false;
+            int extent = 0;
+            foreach (var item in datas)
+            {
+                int key = item.Key;
+                if (!any)
+                {
+                    extent = key;
+                    any = true;
+                    continue;
+                }
+                if (minimum)
+                {
+                    if (key < extent) extent = key;
+                }
+                else if (key > extent)
+                {
+                    extent = key;
+                }
+            }
+            return any ? extent : 0;
+        }
+
+        int ScanColumnExtent(bool minimum)
+        {
+            if (datas == null || datas.Count == 0) return 0;
+            bool any = false;
+            int extent = 0;
+            foreach (var rowEntry in datas)
+            {
+                var row = rowEntry.Value;
+                if (row == null) continue;
+                foreach (var cell in row)
+                {
+                    int key = cell.Key;
+                    if (!any)
+                    {
+                        extent = key;
+                        any = true;
+                        continue;
+                    }
+                    if (minimum)
+                    {
+                        if (key < extent) extent = key;
+                    }
+                    else if (key > extent)
+                    {
+                        extent = key;
+                    }
+                }
+            }
+            return any ? extent : 0;
         }
 
         private bool InternalRemoveCellData(int row, int column, bool remove)

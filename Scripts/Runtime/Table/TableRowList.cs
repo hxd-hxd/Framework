@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using Framework.Extend;
 
@@ -6,7 +7,7 @@ namespace Framework.Table
 {
     /// <summary>列表行</summary>
     [Serializable]
-    public class TableRowList<T> : TableRow<List<T>>
+    public class TableRowList<T> : TableRow<List<T>>, IEnumerable<T>, IEnumerable
     {
         public T this[int index]
         {
@@ -40,6 +41,16 @@ namespace Framework.Table
         public void Clear()
         {
             value.Clear();
+        }
+
+        public IEnumerator<T> GetEnumerator()
+        {
+            return value.GetEnumerator();
+        }
+
+        IEnumerator IEnumerable.GetEnumerator()
+        {
+            return GetEnumerator();
         }
     }
 }

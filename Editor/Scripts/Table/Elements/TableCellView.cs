@@ -11,10 +11,41 @@ namespace Framework.Editor
     {
         static readonly GUIContent PlusContent = new GUIContent("+", "再次点击已选中的虚格以创建");
         static GUIStyle _holeStyle;
+        bool _fieldsVisible;
 
+        /// <summary>打开后每个实格都画输入框。关闭时只有选中格画输入框。实际切换跟布局走，避免同一帧控件编号错位。</summary>
+        public bool AlwaysShowFields { get; set; }
+
+        /// <summary>勾选后，没有专属行高的行优先使用默认行高，不再被单元格内容高度抬高。</summary>
+        public bool ForceDefaultRowHeight { get; set; }
+
+        /// <summary>为 true 时，没有专属行高的行会采用 <see cref="PreferredRowHeight"/>。</summary>
+        public virtual bool DeclaresContentRowHeight
+        {
+            get { return false; }
+        }
+
+        /// <summary>为 true 时，内容行高只作下限，未强制默认行高时与设置默认或代码固定值取较大值。</summary>
+        public virtual bool ContentRowHeightAsFloor
+        {
+            get { return false; }
+        }
+
+        /// <summary>单元格按内容算出的行高。只有 <see cref="DeclaresContentRowHeight"/> 为 true 时才会被采用。</summary>
         public virtual float PreferredRowHeight
         {
-            get { return 66f; }
+            get { return TableMetrics.CodeRowHeight; }
+        }
+
+        /// <summary>指针停在溢出格子上时吃掉滚轮。返回 true 表示外层表格不要再滚。</summary>
+        public virtual bool TryHandleWheel(TableContext context)
+        {
+            return false;
+        }
+
+        /// <summary>内容代数变化时丢掉按内容缓存的尺寸。默认实现什么都不做。</summary>
+        public virtual void SyncContent(int generation)
+        {
         }
 
         /// <summary>在绘制控件之前记下字段矩形，供本帧命中。属性控件会吃掉事件，所以要先算位置。</summary>
@@ -48,6 +79,24 @@ namespace Framework.Editor
         public virtual void OnGUIEmpty(TableContext context)
         {
             DrawHole(context, PlusContent);
+        }
+
+        /// <summary>布局时记下是否始终显示输入框。同一帧后面的事件沿用这份结果，控件编号才稳定。</summary>
+        protected void CaptureShowFields()
+        {
+            if (UnityEngine.Event.current.type == UnityEngine.EventType.Layout)
+                _fieldsVisible = AlwaysShowFields;
+        }
+
+        /// <summary>始终显示输入框时每个实格都画字段。否则只有本帧布局时记下的焦点格。</summary>
+        protected bool ShowsEditor(TableContext context)
+        {
+            if (_fieldsVisible)
+                return context != null;
+            return context != null
+                && context.EditRow >= 0
+                && context.Row == context.EditRow
+                && context.Column == context.EditColumn;
         }
 
         /// <summary>虚格的底色和提示。内容为 null，或模型不允许新建时，只画底色。</summary>

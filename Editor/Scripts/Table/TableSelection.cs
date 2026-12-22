@@ -22,6 +22,7 @@ namespace Framework.Editor
 
     /// <summary>
     /// 单元格、整行、整列选区。点击表头选中整行或整列，按住拖动连续选，Ctrl 追加。
+    /// 方向键移动焦点。按住 Shift 再按方向键，效果和从锚点拖到新焦点一样。按住 Ctrl 再按方向键，效果和 Ctrl 点击目标格一样。
     /// 点在字段上时不抢走 Unity 的控件，只记录选区；从字段拖到别的格子才开始框选。
     /// 虚格第一次点击只选中。再次点击已经是焦点的虚格，且没有按 Ctrl 或 Shift 时，松手才创建这一格。
     /// </summary>
@@ -40,6 +41,9 @@ namespace Framework.Editor
         int _dragId;
         int _anchorRow = -1;
         int _anchorCol = -1;
+        int _extentRow = -1;
+        int _extentCol = -1;
+        TableSelectionKind _rangeKind;
         int _focusRowBackup = -1;
         int _focusColBackup = -1;
         Vector2 _dragStart;
@@ -47,6 +51,8 @@ namespace Framework.Editor
         bool _fromField;
         bool _additive;
         bool _createFocusedHole;
+        bool _keyboardExtending;
+        bool _keyboardAdditive;
 
         Vector2 _scroll;
         Rect _columnHeaderView;
@@ -106,6 +112,7 @@ namespace Framework.Editor
             _selectedRow = -1;
             _selectedCol = -1;
             _selectedCells.Clear();
+            ResetRange();
             EndDrag();
             if (had)
                 Notify();
@@ -114,6 +121,142 @@ namespace Framework.Editor
         public bool IsCellSelected(int row, int column)
         {
             return row >= 0 && column >= 0 && _selectedCells.Contains(PackCell(row, column));
+        }
+
+        /// <summary>当前选区的最小、最大行列。没有选中格时返回 false。</summary>
+        public bool TryGetBounds(out int rowMin, out int columnMin, out int rowMax, out int columnMax)
+        {
+            rowMin = -1;
+            columnMin = -1;
+            rowMax = -1;
+            columnMax = -1;
+            if (_selectedCells.Count == 0)
+                return false;
+
+            bool first = true;
+            foreach (long key in _selectedCells)
+            {
+                int row;
+                int column;
+                UnpackCell(key, out row, out column);
+                if (first)
+                {
+                    rowMin = row;
+                    rowMax = row;
+                    columnMin = column;
+                    columnMax = column;
+                    first = false;
+                    continue;
+                }
+
+                if (row < rowMin)
+                    rowMin = row;
+                if (row > rowMax)
+                    rowMax = row;
+                if (column < columnMin)
+                    columnMin = column;
+                if (column > columnMax)
+                    columnMax = column;
+            }
+
+            return true;
+        }
+
+        /// <summary>选中格是否铺满其包围矩形。拖动替换只在这种选区上启用。</summary>
+        public bool IsRectangular()
+        {
+            int rowMin;
+            int columnMin;
+            int rowMax;
+            int columnMax;
+            if (!TryGetBounds(out rowMin, out columnMin, out rowMax, out columnMax))
+                return false;
+
+            int rows = rowMax - rowMin + 1;
+            int columns = columnMax - columnMin + 1;
+            if (_selectedCells.Count != rows * columns)
+                return false;
+
+            for (int row = rowMin; row <= rowMax; row++)
+            {
+                for (int column = columnMin; column <= columnMax; column++)
+                {
+                    if (!IsCellSelected(row, column))
+                        return false;
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>把当前选中格抄到调用方的列表里。行列交错存放：row, column, row, column。</summary>
+        public void CopySelectedCells(List<int> destination)
+        {
+            if (destination == null)
+                return;
+
+            destination.Clear();
+            foreach (long key in _selectedCells)
+            {
+                int row;
+                int column;
+                UnpackCell(key, out row, out column);
+                destination.Add(row);
+                destination.Add(column);
+            }
+        }
+
+        /// <summary>选中一块矩形，并把焦点放到指定格。焦点不在矩形内时改到左上角。</summary>
+        public void SelectRange(int row0, int column0, int row1, int column1, int focusRow, int focusColumn)
+        {
+            _selectedCells.Clear();
+            AddBlock(TableSelectionKind.Cell, row0, column0, row1, column1);
+            if (_selectedCells.Count == 0)
+            {
+                _selectedRow = -1;
+                _selectedCol = -1;
+                ResetRange();
+                Notify();
+                return;
+            }
+
+            int rowMin;
+            int columnMin;
+            int rowMax;
+            int columnMax;
+            TryGetBounds(out rowMin, out columnMin, out rowMax, out columnMax);
+            _selectedRow = focusRow;
+            _selectedCol = focusColumn;
+            if (!IsCellSelected(_selectedRow, _selectedCol))
+            {
+                _selectedRow = rowMin;
+                _selectedCol = columnMin;
+            }
+
+            RememberRange(TableSelectionKind.Cell, rowMin, columnMin, rowMax, columnMax);
+            Notify();
+        }
+
+        /// <summary>按当前滚动和视口，把窗口坐标落到格子上。拖动替换在滚动结束后用这一套命中。</summary>
+        public bool TryHitCell(Vector2 mouse, out int row, out int column)
+        {
+            row = -1;
+            column = -1;
+            float originX = _scrollViewport.width > 1f ? _scrollViewport.x : _columnHeaderView.x;
+            float originY = _scrollViewport.height > 1f ? _scrollViewport.y : _rowHeaderView.y;
+            column = HitAxis(mouse.x - originX + _scroll.x, _viewColumnCount, true);
+            row = HitAxis(mouse.y - originY + _scroll.y, _viewRowCount, false);
+            return row >= 0 && column >= 0;
+        }
+
+        public Vector2 Scroll
+        {
+            get { return _scroll; }
+        }
+
+        public Rect ScrollViewport
+        {
+            get { return _scrollViewport; }
         }
 
         public HeaderMark RowMark(int row)
@@ -167,6 +310,16 @@ namespace Framework.Editor
 
         public void Move(KeyCode keyCode, int rowCount, int columnCount)
         {
+            Move(keyCode, rowCount, columnCount, false, false);
+        }
+
+        /// <summary>
+        /// 方向键改选区。无修饰键时只留新焦点这一格。
+        /// Shift 从当前锚点扩到新端点，和拖拽相同。Ctrl 切换目标格，和 Ctrl 点击相同。
+        /// Ctrl+Shift 在已有选区上追加这一段范围，和 Ctrl 拖拽相同。
+        /// </summary>
+        public void Move(KeyCode keyCode, int rowCount, int columnCount, bool control, bool shift)
+        {
             if (rowCount <= 0 || columnCount <= 0)
                 return;
 
@@ -176,25 +329,28 @@ namespace Framework.Editor
                 return;
             }
 
-            int rowIndex = _selectedRow;
-            int columnIndex = _selectedCol;
-            switch (keyCode)
+            if (!control && !shift)
             {
-                case KeyCode.LeftArrow:
-                    columnIndex--;
-                    break;
-                case KeyCode.RightArrow:
-                    columnIndex++;
-                    break;
-                case KeyCode.UpArrow:
-                    rowIndex--;
-                    break;
-                case KeyCode.DownArrow:
-                    rowIndex++;
-                    break;
+                int nextRow = _selectedRow;
+                int nextColumn = _selectedCol;
+                StepIndex(keyCode, rowCount, columnCount, ref nextRow, ref nextColumn);
+                SetOnlyCell(nextRow, nextColumn);
+                return;
             }
 
-            SetOnlyCell(Mathf.Clamp(rowIndex, 0, rowCount - 1), Mathf.Clamp(columnIndex, 0, columnCount - 1));
+            if (shift)
+            {
+                MoveExtent(keyCode, rowCount, columnCount, control);
+                return;
+            }
+
+            int rowIndex = _selectedRow;
+            int columnIndex = _selectedCol;
+            StepIndex(keyCode, rowCount, columnCount, ref rowIndex, ref columnIndex);
+            if (rowIndex == _selectedRow && columnIndex == _selectedCol)
+                return;
+
+            Toggle(TableSelectionKind.Cell, rowIndex, columnIndex);
         }
 
         public void SetOnlyCell(int row, int column)
@@ -204,6 +360,7 @@ namespace Framework.Editor
             _selectedCol = column;
             if (row >= 0 && column >= 0)
                 _selectedCells.Add(PackCell(row, column));
+            RememberRange(TableSelectionKind.Cell, row, column, row, column);
             Notify();
         }
 
@@ -215,6 +372,7 @@ namespace Framework.Editor
             {
                 _selectedRow = row;
                 _selectedCol = column;
+                RememberRange(TableSelectionKind.Cell, row, column, row, column);
                 Notify();
             }
         }
@@ -229,6 +387,7 @@ namespace Framework.Editor
                 _additive = false;
                 ApplySelectionRange(row, 0);
                 FocusFromAnchor();
+                RememberRange(TableSelectionKind.Row, row, 0, row, 0);
                 _dragKind = TableSelectionKind.None;
                 return;
             }
@@ -236,6 +395,7 @@ namespace Framework.Editor
             _selectedRow = row;
             if (_viewColumnCount > 0 && (_selectedCol < 0 || _selectedCol >= _viewColumnCount))
                 _selectedCol = 0;
+            RememberRange(TableSelectionKind.Row, row, 0, row, 0);
             Notify();
         }
 
@@ -249,6 +409,7 @@ namespace Framework.Editor
                 _additive = false;
                 ApplySelectionRange(0, column);
                 FocusFromAnchor();
+                RememberRange(TableSelectionKind.Column, 0, column, 0, column);
                 _dragKind = TableSelectionKind.None;
                 return;
             }
@@ -256,6 +417,7 @@ namespace Framework.Editor
             _selectedCol = column;
             if (_viewRowCount > 0 && (_selectedRow < 0 || _selectedRow >= _viewRowCount))
                 _selectedRow = 0;
+            RememberRange(TableSelectionKind.Column, 0, column, 0, column);
             Notify();
         }
 
@@ -273,7 +435,9 @@ namespace Framework.Editor
                 _selectedRow = newRowCount - 1;
 
             Remap(value => MapRemovedIndex(value, row), value => value);
+            RemapRange(value => MapRemovedIndex(value, row), value => value);
             EnsureFocusInSelection();
+            RepairRange();
             Notify();
         }
 
@@ -288,7 +452,9 @@ namespace Framework.Editor
                     _selectedRow = -1;
             }
 
+            RemapRange(value => value, value => MapRemovedIndex(value, column));
             EnsureFocusInSelection();
+            RepairRange();
             Notify();
         }
 
@@ -296,7 +462,9 @@ namespace Framework.Editor
         {
             _selectedRow = AdjustMovedIndex(_selectedRow, from, to);
             Remap(value => AdjustMovedIndex(value, from, to), value => value);
+            RemapRange(value => AdjustMovedIndex(value, from, to), value => value);
             EnsureFocusInSelection();
+            RepairRange();
             Notify();
         }
 
@@ -304,7 +472,9 @@ namespace Framework.Editor
         {
             _selectedCol = AdjustMovedIndex(_selectedCol, from, to);
             Remap(value => value, value => AdjustMovedIndex(value, from, to));
+            RemapRange(value => value, value => AdjustMovedIndex(value, from, to));
             EnsureFocusInSelection();
+            RepairRange();
             Notify();
         }
 
@@ -322,6 +492,7 @@ namespace Framework.Editor
                     _selectedRow = -1;
                     _selectedCol = -1;
                     _selectedCells.Clear();
+                    ResetRange();
                     Notify();
                 }
                 return;
@@ -375,6 +546,7 @@ namespace Framework.Editor
             _selectedCells.Clear();
             for (int i = 0; i < _selectionSwap.Count; i++)
                 _selectedCells.Add(_selectionSwap[i]);
+            RepairRange();
             Notify();
         }
 
@@ -504,6 +676,10 @@ namespace Framework.Editor
             _dragKind = kind;
             _anchorRow = row;
             _anchorCol = column;
+            _extentRow = row;
+            _extentCol = column;
+            _rangeKind = kind;
+            _keyboardExtending = false;
             _dragStart = current.mousePosition;
             _dragging = false;
             _fromField = fromField;
@@ -591,6 +767,10 @@ namespace Framework.Editor
             }
 
             AddBlock(_dragKind, _anchorRow, _anchorCol, row, column);
+            _extentRow = row;
+            _extentCol = column;
+            if (_dragKind != TableSelectionKind.None)
+                _rangeKind = _dragKind;
             Notify();
         }
 
@@ -647,6 +827,7 @@ namespace Framework.Editor
                 if (_viewColumnCount <= 0)
                 {
                     _selectedRow = _selectedRow == row ? -1 : row;
+                    RememberRange(TableSelectionKind.Row, _selectedRow, 0, _selectedRow, 0);
                     Notify();
                     return;
                 }
@@ -665,6 +846,7 @@ namespace Framework.Editor
                     _selectedCol = 0;
                 }
 
+                RememberRange(TableSelectionKind.Row, _selectedRow, 0, _selectedRow, 0);
                 Notify();
                 return;
             }
@@ -674,6 +856,7 @@ namespace Framework.Editor
                 if (_viewRowCount <= 0)
                 {
                     _selectedCol = _selectedCol == column ? -1 : column;
+                    RememberRange(TableSelectionKind.Column, 0, _selectedCol, 0, _selectedCol);
                     Notify();
                     return;
                 }
@@ -692,6 +875,7 @@ namespace Framework.Editor
                     _selectedRow = 0;
                 }
 
+                RememberRange(TableSelectionKind.Column, 0, _selectedCol, 0, _selectedCol);
                 Notify();
                 return;
             }
@@ -702,11 +886,13 @@ namespace Framework.Editor
                 _selectedCells.Add(key);
                 _selectedRow = row;
                 _selectedCol = column;
+                RememberRange(TableSelectionKind.Cell, row, column, row, column);
                 Notify();
                 return;
             }
 
             EnsureFocusInSelection();
+            RememberRange(TableSelectionKind.Cell, _selectedRow, _selectedCol, _selectedRow, _selectedCol);
             Notify();
         }
 
@@ -738,7 +924,130 @@ namespace Framework.Editor
             CopyCells(_selectionBase, _selectedCells);
             _selectedRow = _focusRowBackup;
             _selectedCol = _focusColBackup;
+            RememberRange(TableSelectionKind.Cell, _selectedRow, _selectedCol, _selectedRow, _selectedCol);
             Notify();
+        }
+
+        void MoveExtent(KeyCode keyCode, int rowCount, int columnCount, bool control)
+        {
+            EnsureRangeFromFocus();
+            if (!_keyboardExtending || _keyboardAdditive != control)
+            {
+                _keyboardExtending = true;
+                _keyboardAdditive = control;
+                if (control)
+                    CopyCells(_selectedCells, _selectionBase);
+            }
+
+            int extentRow = _extentRow;
+            int extentCol = _extentCol;
+            StepIndex(keyCode, rowCount, columnCount, ref extentRow, ref extentCol);
+            _extentRow = extentRow;
+            _extentCol = extentCol;
+
+            TableSelectionKind kind = _rangeKind == TableSelectionKind.None ? TableSelectionKind.Cell : _rangeKind;
+            _dragKind = kind;
+            _additive = control;
+            ApplySelectionRange(_extentRow, _extentCol);
+            FocusKeyboardExtent(kind);
+            _dragKind = TableSelectionKind.None;
+        }
+
+        void FocusKeyboardExtent(TableSelectionKind kind)
+        {
+            if (kind == TableSelectionKind.Row)
+            {
+                _selectedRow = _extentRow;
+                _selectedCol = _viewColumnCount > 0 ? 0 : -1;
+            }
+            else if (kind == TableSelectionKind.Column)
+            {
+                _selectedCol = _extentCol;
+                _selectedRow = _viewRowCount > 0 ? 0 : -1;
+            }
+            else
+            {
+                _selectedRow = _extentRow;
+                _selectedCol = _extentCol;
+            }
+
+            Notify();
+        }
+
+        static void StepIndex(KeyCode keyCode, int rowCount, int columnCount, ref int row, ref int column)
+        {
+            switch (keyCode)
+            {
+                case KeyCode.LeftArrow:
+                    column--;
+                    break;
+                case KeyCode.RightArrow:
+                    column++;
+                    break;
+                case KeyCode.UpArrow:
+                    row--;
+                    break;
+                case KeyCode.DownArrow:
+                    row++;
+                    break;
+            }
+
+            row = Mathf.Clamp(row, 0, rowCount - 1);
+            column = Mathf.Clamp(column, 0, columnCount - 1);
+        }
+
+        void RememberRange(TableSelectionKind kind, int anchorRow, int anchorCol, int extentRow, int extentCol)
+        {
+            _rangeKind = kind;
+            _anchorRow = anchorRow;
+            _anchorCol = anchorCol;
+            _extentRow = extentRow;
+            _extentCol = extentCol;
+            _keyboardExtending = false;
+        }
+
+        void ResetRange()
+        {
+            RememberRange(TableSelectionKind.None, -1, -1, -1, -1);
+        }
+
+        void EnsureRangeFromFocus()
+        {
+            if (_anchorRow < 0 || _anchorCol < 0)
+            {
+                _anchorRow = _selectedRow;
+                _anchorCol = _selectedCol;
+            }
+
+            if (_extentRow < 0 || _extentCol < 0)
+            {
+                _extentRow = _selectedRow;
+                _extentCol = _selectedCol;
+            }
+
+            if (_rangeKind == TableSelectionKind.None)
+                _rangeKind = TableSelectionKind.Cell;
+        }
+
+        void RemapRange(Func<int, int> mapRow, Func<int, int> mapColumn)
+        {
+            _anchorRow = mapRow(_anchorRow);
+            _anchorCol = mapColumn(_anchorCol);
+            _extentRow = mapRow(_extentRow);
+            _extentCol = mapColumn(_extentCol);
+        }
+
+        void RepairRange()
+        {
+            if (_selectedRow < 0 || _selectedCol < 0)
+            {
+                ResetRange();
+                return;
+            }
+
+            if (_anchorRow < 0 || _anchorCol < 0 || _extentRow < 0 || _extentCol < 0)
+                RememberRange(_rangeKind == TableSelectionKind.None ? TableSelectionKind.Cell : _rangeKind,
+                    _selectedRow, _selectedCol, _selectedRow, _selectedCol);
         }
 
         void EnsureFocusInSelection()

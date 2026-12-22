@@ -1,10 +1,14 @@
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
 namespace Framework.Editor
 {
     /// <summary>
-    /// 列宽、行高和冻结区尺寸。增删移动行列时同步这里的尺寸，不给每一行建视图对象。
+    /// 列宽、行高和冻结区尺寸。增删移动行列时同步专属尺寸，不给每一行建视图对象。
+    /// 行高：专属设置优先。未强制默认行高时，内容行高可作下限或直接采用；强制后默认行高排在单元格前面。
+    /// 只有虚单元格的行没有专属行高时，默认设置行高排在单元格内容行高前面。
+    /// 列宽：专属设置，否则设置默认值，否则代码固定值。
     /// </summary>
     public sealed class TableMetrics
     {
@@ -12,33 +16,99 @@ namespace Framework.Editor
         public const float RowHeaderWidth = 72f;
         public const float MinColumnWidth = 120f;
         public const float MaxColumnWidth = 560f;
+        public const float MinRowHeight = 22f;
         public const float MaxRowHeight = 360f;
+        public const float CodeRowHeight = 66f;
+        public const float CodeColumnWidth = 180f;
         public const float ColHeaderHeight = 22f;
         public const float ToolSize = 22f;
         public const float ToolButtonSize = 14f;
         public const float FrozenWidth = GridLine + ToolSize + GridLine + RowHeaderWidth + GridLine;
         public const float FrozenHeight = GridLine + ToolSize + GridLine + ColHeaderHeight + GridLine;
 
-        public float DefaultColumnWidth = 180f;
+        bool _hasSettingsDefault;
+        float _settingsRowHeight;
+        float _settingsColumnWidth;
+        bool _hasCellRowHeight;
+        float _cellRowHeight;
+        bool _cellRowHeightAsFloor;
+        bool _forceDefaultRowHeight;
 
-        /// <summary>格子内容所需的最小行高。绘制前由单元格写入，单行拖动不能低于它。</summary>
-        public float DefaultRowHeight = 66f;
-
-        /// <summary>工具栏设过的整体行高。0 表示还没设过，虚行和新行用内容所需高度。</summary>
-        float _uniformRowHeight;
-
-        float[] _columnWidths;
+        bool[] _rowExclusive;
         float[] _rowHeights;
+        bool[] _rowHasRealCell;
+        bool[] _columnExclusive;
+        float[] _columnWidths;
 
-        /// <summary>虚行、新建行和铺视口用的行高。设过整体行高后不会低于内容所需高度。</summary>
-        public float UniformRowHeight
+        /// <summary>没有专属列宽时使用的宽度。有设置默认值用设置，否则用代码固定值。</summary>
+        public float DefaultColumnWidth
+        {
+            get { return FallbackColumnWidth; }
+        }
+
+        /// <summary>没有专属行高、单元格也没有声明内容行高时使用的高度。</summary>
+        public float DefaultRowHeight
         {
             get
             {
-                float height = _uniformRowHeight > 0f ? _uniformRowHeight : DefaultRowHeight;
-                if (height < DefaultRowHeight)
-                    height = DefaultRowHeight;
-                return height;
+                if (_hasSettingsDefault)
+                    return _settingsRowHeight;
+                return CodeRowHeight;
+            }
+        }
+
+        /// <summary>虚行和铺视口用的行高。没有专属设置时用默认设置行高，不跟单元格内容行高。</summary>
+        public float UniformRowHeight
+        {
+            get { return DefaultRowHeight; }
+        }
+
+        /// <summary>工具栏显示的默认行高。有设置资产时显示设置默认值，否则显示当前回退高度。</summary>
+        public float ToolbarRowHeight
+        {
+            get
+            {
+                if (_hasSettingsDefault)
+                    return _settingsRowHeight;
+                return FallbackRowHeight;
+            }
+        }
+
+        /// <summary>工具栏显示的默认列宽。</summary>
+        public float ToolbarColumnWidth
+        {
+            get { return FallbackColumnWidth; }
+        }
+
+        float FallbackRowHeight
+        {
+            get
+            {
+                float baseline = _hasSettingsDefault ? _settingsRowHeight : CodeRowHeight;
+                if (_forceDefaultRowHeight)
+                {
+                    if (_hasSettingsDefault)
+                        return _settingsRowHeight;
+                    if (_hasCellRowHeight)
+                        return _cellRowHeight;
+                    return CodeRowHeight;
+                }
+
+                if (_hasCellRowHeight && _cellRowHeightAsFloor)
+                    return Mathf.Max(_cellRowHeight, baseline);
+                if (_hasCellRowHeight)
+                    return _cellRowHeight;
+                return baseline;
+            }
+        }
+
+        float FallbackColumnWidth
+        {
+            get
+            {
+                if (_hasSettingsDefault)
+                    return _settingsColumnWidth;
+                return CodeColumnWidth;
             }
         }
 
@@ -59,6 +129,83 @@ namespace Framework.Editor
             return Mathf.Max(dataCount + 1, cover);
         }
 
+        public void BindSettingsDefaults(float rowHeight, float columnWidth)
+        {
+            _hasSettingsDefault = true;
+            _settingsRowHeight = ClampRowHeight(rowHeight);
+            _settingsColumnWidth = ClampColumnWidth(columnWidth);
+        }
+
+        public void ClearSettingsDefaults()
+        {
+            _hasSettingsDefault = false;
+            _settingsRowHeight = 0f;
+            _settingsColumnWidth = 0f;
+        }
+
+        public void SetDeclaredRowHeight(float height)
+        {
+            SetDeclaredRowHeight(height, false);
+        }
+
+        /// <summary>记下单元格声明的内容行高。<paramref name="asFloor"/> 为 true 时，未强制默认行高则与默认高度取较大值。</summary>
+        public void SetDeclaredRowHeight(float height, bool asFloor)
+        {
+            _hasCellRowHeight = true;
+            _cellRowHeight = ClampRowHeight(height);
+            _cellRowHeightAsFloor = asFloor;
+        }
+
+        public void ClearDeclaredRowHeight()
+        {
+            _hasCellRowHeight = false;
+            _cellRowHeight = 0f;
+            _cellRowHeightAsFloor = false;
+        }
+
+        /// <summary>勾选后，没有专属行高的行优先使用默认行高，不再被单元格内容高度抬高。</summary>
+        public void SetForceDefaultRowHeight(bool force)
+        {
+            _forceDefaultRowHeight = force;
+        }
+
+        public void ReplaceExclusiveRows(int count, Dictionary<int, float> keyedByTableKey)
+        {
+            if (count < 0)
+                count = 0;
+            _rowExclusive = new bool[count];
+            _rowHeights = new float[count];
+            EnsureRowHasRealCell(count);
+            if (keyedByTableKey == null)
+                return;
+            for (int i = 0; i < count; i++)
+            {
+                float height;
+                if (!keyedByTableKey.TryGetValue(TableEditorIndex.ToKey(i), out height))
+                    continue;
+                _rowExclusive[i] = true;
+                _rowHeights[i] = ClampRowHeight(height);
+            }
+        }
+
+        public void ReplaceExclusiveColumns(int count, Dictionary<int, float> keyedByTableKey)
+        {
+            if (count < 0)
+                count = 0;
+            _columnExclusive = new bool[count];
+            _columnWidths = new float[count];
+            if (keyedByTableKey == null)
+                return;
+            for (int i = 0; i < count; i++)
+            {
+                float width;
+                if (!keyedByTableKey.TryGetValue(TableEditorIndex.ToKey(i), out width))
+                    continue;
+                _columnExclusive[i] = true;
+                _columnWidths[i] = ClampColumnWidth(width);
+            }
+        }
+
         public void EnsureColumns(int count)
         {
             if (count < 0)
@@ -67,9 +214,15 @@ namespace Framework.Editor
             if (current >= count)
                 return;
 
+            bool[] exclusive = new bool[count];
             float[] next = new float[count];
-            for (int i = 0; i < count; i++)
-                next[i] = i < current ? _columnWidths[i] : DefaultColumnWidth;
+            for (int i = 0; i < current; i++)
+            {
+                exclusive[i] = _columnExclusive != null && _columnExclusive[i];
+                next[i] = _columnWidths[i];
+            }
+
+            _columnExclusive = exclusive;
             _columnWidths = next;
         }
 
@@ -78,54 +231,132 @@ namespace Framework.Editor
             if (count < 0)
                 count = 0;
             int current = _rowHeights != null ? _rowHeights.Length : 0;
+            if (current < count)
+            {
+                bool[] exclusive = new bool[count];
+                float[] next = new float[count];
+                for (int i = 0; i < current; i++)
+                {
+                    exclusive[i] = _rowExclusive != null && _rowExclusive[i];
+                    next[i] = _rowHeights[i];
+                }
+
+                _rowExclusive = exclusive;
+                _rowHeights = next;
+            }
+
+            EnsureRowHasRealCell(count);
+        }
+
+        /// <summary>记下这一行是否至少有一个实格。没有实格的行按虚行处理行高。</summary>
+        public void SetRowHasRealCell(int row, bool hasRealCell)
+        {
+            EnsureRows(row + 1);
+            if (_rowHasRealCell == null || row < 0 || row >= _rowHasRealCell.Length)
+                return;
+            _rowHasRealCell[row] = hasRealCell;
+        }
+
+        void EnsureRowHasRealCell(int count)
+        {
+            if (count < 0)
+                count = 0;
+            int current = _rowHasRealCell != null ? _rowHasRealCell.Length : 0;
             if (current >= count)
                 return;
 
-            float[] next = new float[count];
-            for (int i = 0; i < count; i++)
-                next[i] = i < current
-                    ? Mathf.Max(DefaultRowHeight, _rowHeights[i])
-                    : UniformRowHeight;
-            _rowHeights = next;
+            bool[] next = new bool[count];
+            for (int i = 0; i < current; i++)
+                next[i] = _rowHasRealCell[i];
+            _rowHasRealCell = next;
         }
 
-        /// <summary>把每一列改成同一宽度，并作为之后新建列和虚列的宽度。</summary>
+        /// <summary>这一行没有任何实格。超出已记录范围的行也视为只有虚单元格。</summary>
+        public bool IsHoleOnlyRow(int row)
+        {
+            if (row < 0)
+                return true;
+            if (_rowHasRealCell == null || row >= _rowHasRealCell.Length)
+                return true;
+            return !_rowHasRealCell[row];
+        }
+
+        /// <summary>清掉全部专属列宽，并把设置默认列宽改成这个值。</summary>
         public void SetUniformColumnWidth(float width)
         {
-            width = Mathf.Clamp(width, MinColumnWidth, MaxColumnWidth);
-            DefaultColumnWidth = width;
-            if (_columnWidths == null)
-                return;
-            for (int i = 0; i < _columnWidths.Length; i++)
-                _columnWidths[i] = width;
+            width = ClampColumnWidth(width);
+            if (!_hasSettingsDefault)
+            {
+                _settingsRowHeight = CodeRowHeight;
+                _hasSettingsDefault = true;
+            }
+
+            _settingsColumnWidth = width;
+            ClearExclusive(_columnExclusive);
         }
 
-        /// <summary>把每一行改成同一高度，并作为之后新建行和虚行的高度。低于内容所需高度时抬到该高度。</summary>
+        /// <summary>清掉全部专属行高，并把设置默认行高改成这个值。</summary>
         public void SetUniformRowHeight(float height)
         {
-            if (height < DefaultRowHeight)
-                height = DefaultRowHeight;
-            if (height > MaxRowHeight)
-                height = MaxRowHeight;
-            _uniformRowHeight = height;
-            if (_rowHeights == null)
-                return;
-            for (int i = 0; i < _rowHeights.Length; i++)
-                _rowHeights[i] = height;
+            height = ClampRowHeight(height);
+            if (!_hasSettingsDefault)
+            {
+                _settingsColumnWidth = CodeColumnWidth;
+                _hasSettingsDefault = true;
+            }
+
+            _settingsRowHeight = height;
+            ClearExclusive(_rowExclusive);
         }
 
         public float ColumnWidth(int column)
         {
-            if (_columnWidths == null || column < 0 || column >= _columnWidths.Length)
-                return DefaultColumnWidth;
-            return _columnWidths[column];
+            if (HasExclusiveColumnWidth(column))
+                return _columnWidths[column];
+            return FallbackColumnWidth;
         }
 
         public float RowHeight(int row)
         {
-            if (_rowHeights == null || row < 0 || row >= _rowHeights.Length)
-                return UniformRowHeight;
-            return Mathf.Max(DefaultRowHeight, _rowHeights[row]);
+            if (HasExclusiveRowHeight(row))
+                return _rowHeights[row];
+            if (IsHoleOnlyRow(row))
+                return DefaultRowHeight;
+            return FallbackRowHeight;
+        }
+
+        public bool HasExclusiveRowHeight(int row)
+        {
+            return _rowExclusive != null && row >= 0 && row < _rowExclusive.Length && _rowExclusive[row];
+        }
+
+        public bool HasExclusiveColumnWidth(int column)
+        {
+            return _columnExclusive != null && column >= 0 && column < _columnExclusive.Length && _columnExclusive[column];
+        }
+
+        public bool TryGetExclusiveRowHeight(int row, out float height)
+        {
+            if (!HasExclusiveRowHeight(row))
+            {
+                height = 0f;
+                return false;
+            }
+
+            height = _rowHeights[row];
+            return true;
+        }
+
+        public bool TryGetExclusiveColumnWidth(int column, out float width)
+        {
+            if (!HasExclusiveColumnWidth(column))
+            {
+                width = 0f;
+                return false;
+            }
+
+            width = _columnWidths[column];
+            return true;
         }
 
         public void SetColumnWidth(int column, float width)
@@ -133,7 +364,8 @@ namespace Framework.Editor
             EnsureColumns(Mathf.Max(column + 1, _columnWidths != null ? _columnWidths.Length : 0));
             if (_columnWidths == null || column < 0 || column >= _columnWidths.Length)
                 return;
-            _columnWidths[column] = width;
+            _columnExclusive[column] = true;
+            _columnWidths[column] = ClampColumnWidth(width);
         }
 
         public void SetRowHeight(int row, float height)
@@ -141,37 +373,62 @@ namespace Framework.Editor
             EnsureRows(Mathf.Max(row + 1, _rowHeights != null ? _rowHeights.Length : 0));
             if (_rowHeights == null || row < 0 || row >= _rowHeights.Length)
                 return;
-            _rowHeights[row] = height;
+            _rowExclusive[row] = true;
+            _rowHeights[row] = ClampRowHeight(height);
         }
 
-        public void InsertColumnSize(int index, float value)
+        public void ClearRowHeight(int row)
         {
-            InsertSize(ref _columnWidths, index, value);
+            if (!HasExclusiveRowHeight(row))
+                return;
+            _rowExclusive[row] = false;
+            _rowHeights[row] = 0f;
         }
 
-        public void InsertRowSize(int index, float value)
+        public void ClearColumnWidth(int column)
         {
-            InsertSize(ref _rowHeights, index, value);
+            if (!HasExclusiveColumnWidth(column))
+                return;
+            _columnExclusive[column] = false;
+            _columnWidths[column] = 0f;
+        }
+
+        public void InsertColumnSize(int index)
+        {
+            InsertSlot(ref _columnExclusive, ref _columnWidths, index, false, 0f);
+        }
+
+        public void InsertRowSize(int index)
+        {
+            InsertSlot(ref _rowExclusive, ref _rowHeights, index, false, 0f);
+        }
+
+        /// <summary>复制行后，新行插在源行后面。源行有专属行高时，新行带上同样的专属行高。</summary>
+        public void DuplicateRowSize(int row)
+        {
+            bool exclusive = HasExclusiveRowHeight(row);
+            float height = exclusive ? _rowHeights[row] : 0f;
+            InsertSlot(ref _rowExclusive, ref _rowHeights, row + 1, exclusive, height);
         }
 
         public void RemoveColumnSize(int index)
         {
-            RemoveSize(ref _columnWidths, index);
+            RemoveSlot(ref _columnExclusive, ref _columnWidths, index);
         }
 
         public void RemoveRowSize(int index)
         {
-            RemoveSize(ref _rowHeights, index);
+            RemoveSlot(ref _rowExclusive, ref _rowHeights, index);
         }
 
         public void MoveColumnSize(int from, int to)
         {
-            MoveSize(_columnWidths, from, to);
+            MoveSlot(_columnExclusive, _columnWidths, from, to);
         }
 
         public void MoveRowSize(int from, int to)
         {
-            MoveSize(_rowHeights, from, to);
+            MoveSlot(_rowExclusive, _rowHeights, from, to);
         }
 
         /// <summary>前 <paramref name="count"/> 列占用的宽度，含每列后面的网格线。</summary>
@@ -212,7 +469,25 @@ namespace Framework.Editor
             return height;
         }
 
-        public static void InsertSize(ref float[] values, int index, float value)
+        public static float ClampRowHeight(float height)
+        {
+            return Mathf.Clamp(height, MinRowHeight, MaxRowHeight);
+        }
+
+        public static float ClampColumnWidth(float width)
+        {
+            return Mathf.Clamp(width, MinColumnWidth, MaxColumnWidth);
+        }
+
+        static void ClearExclusive(bool[] exclusive)
+        {
+            if (exclusive == null)
+                return;
+            for (int i = 0; i < exclusive.Length; i++)
+                exclusive[i] = false;
+        }
+
+        static void InsertSlot(ref bool[] exclusive, ref float[] values, int index, bool hasExclusive, float value)
         {
             int count = values != null ? values.Length : 0;
             if (index < 0)
@@ -220,51 +495,77 @@ namespace Framework.Editor
             if (index > count)
                 index = count;
 
-            float[] next = new float[count + 1];
+            bool[] nextExclusive = new bool[count + 1];
+            float[] nextValues = new float[count + 1];
             for (int i = 0; i < index; i++)
-                next[i] = values[i];
-            next[index] = value;
+            {
+                nextExclusive[i] = exclusive != null && exclusive[i];
+                nextValues[i] = values[i];
+            }
+
+            nextExclusive[index] = hasExclusive;
+            nextValues[index] = value;
             for (int i = index; i < count; i++)
-                next[i + 1] = values[i];
-            values = next;
+            {
+                nextExclusive[i + 1] = exclusive != null && exclusive[i];
+                nextValues[i + 1] = values[i];
+            }
+
+            exclusive = nextExclusive;
+            values = nextValues;
         }
 
-        public static void RemoveSize(ref float[] values, int index)
+        static void RemoveSlot(ref bool[] exclusive, ref float[] values, int index)
         {
             if (values == null || index < 0 || index >= values.Length)
                 return;
 
-            float[] next = new float[values.Length - 1];
+            bool[] nextExclusive = new bool[values.Length - 1];
+            float[] nextValues = new float[values.Length - 1];
             for (int i = 0, write = 0; i < values.Length; i++)
             {
                 if (i == index)
                     continue;
-                next[write++] = values[i];
+                nextExclusive[write] = exclusive != null && exclusive[i];
+                nextValues[write] = values[i];
+                write++;
             }
 
-            values = next;
+            exclusive = nextExclusive;
+            values = nextValues;
         }
 
-        public static void MoveSize(float[] values, int from, int to)
+        static void MoveSlot(bool[] exclusive, float[] values, int from, int to)
         {
             if (values == null || from == to)
                 return;
             if (from < 0 || to < 0 || from >= values.Length || to >= values.Length)
                 return;
 
+            bool exclusiveValue = exclusive != null && exclusive[from];
             float value = values[from];
             if (from < to)
             {
                 for (int i = from; i < to; i++)
+                {
                     values[i] = values[i + 1];
+                    if (exclusive != null)
+                        exclusive[i] = exclusive[i + 1];
+                }
             }
             else
             {
                 for (int i = from; i > to; i--)
+                {
                     values[i] = values[i - 1];
+                    if (exclusive != null)
+                        exclusive[i] = exclusive[i - 1];
+                }
             }
 
             values[to] = value;
+            if (exclusive != null)
+                exclusive[to] = exclusiveValue;
         }
     }
 }

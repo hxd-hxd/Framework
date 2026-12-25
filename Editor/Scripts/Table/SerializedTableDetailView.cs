@@ -17,7 +17,7 @@ namespace Framework.Editor
 
         static readonly GUIContent ArraySizeContent = new GUIContent("大小");
 
-        readonly SerializedListTableModel _model;
+        readonly ISerializedTableViewModel _model;
         readonly SerializedTableClipboard _clipboard;
         readonly List<string> _names = new List<string>(8);
         readonly List<GUIContent> _labels = new List<GUIContent>(8);
@@ -51,7 +51,7 @@ namespace Framework.Editor
         bool _changed;
         string _changedPath;
 
-        public SerializedTableDetailView(SerializedListTableModel model, SerializedTableClipboard clipboard)
+        public SerializedTableDetailView(ISerializedTableViewModel model, SerializedTableClipboard clipboard)
         {
             _model = model;
             _clipboard = clipboard;
@@ -290,22 +290,24 @@ namespace Framework.Editor
 
         void CollectSelection(TableSelection selection)
         {
-            int rows = selection.ViewRowCount > 0 ? selection.ViewRowCount : _model.RowCount;
-            int columns = selection.ViewColumnCount > 0 ? selection.ViewColumnCount : _model.ColumnCount;
-            for (int row = 0; row < rows; row++)
+            if (selection.HasUnboundedMarks)
             {
-                for (int column = 0; column < columns; column++)
+                selection.CollectExistingSelected(_model, _existingRows, _existingColumns, TableSelection.BulkEditLimit);
+                for (int i = 0; i < _existingRows.Count; i++)
                 {
-                    if (!selection.IsCellSelected(row, column))
-                        continue;
-                    _selectedRows.Add(row);
-                    _selectedColumns.Add(column);
-                    if (_model.HasCell(row, column))
-                    {
-                        _existingRows.Add(row);
-                        _existingColumns.Add(column);
-                    }
+                    _selectedRows.Add(_existingRows[i]);
+                    _selectedColumns.Add(_existingColumns[i]);
                 }
+                return;
+            }
+
+            selection.CollectFiniteSelected(_selectedRows, _selectedColumns);
+            for (int i = 0; i < _selectedRows.Count; i++)
+            {
+                if (!_model.HasCell(_selectedRows[i], _selectedColumns[i]))
+                    continue;
+                _existingRows.Add(_selectedRows[i]);
+                _existingColumns.Add(_selectedColumns[i]);
             }
         }
 
@@ -738,7 +740,7 @@ namespace Framework.Editor
             if (current.type == UnityEngine.EventType.MouseDown && current.button == 0)
             {
                 SerializedProperty cell = _model.GetCell(row, column);
-                _clipboard.RememberEdited(cell, property);
+                _clipboard.RememberDetailEdited(cell, property);
                 return;
             }
 
@@ -752,7 +754,7 @@ namespace Framework.Editor
                 return;
 
             SerializedProperty owner = _model.GetCell(row, column);
-            _clipboard.RememberEdited(owner, property);
+            _clipboard.RememberDetailEdited(owner, property);
             GenericMenu menu = new GenericMenu();
             TableEditSession session = _context != null ? _context.Session : null;
             _clipboard.AddPropertyMenuItems(menu, property, row, column, session);

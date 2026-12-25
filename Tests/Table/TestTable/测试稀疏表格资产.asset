@@ -9,10 +9,10 @@ MonoBehaviour:
   m_GameObject: {fileID: 0}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 4f664cbdf69c09341a1ff2e1fdbeaa35, type: 3}
-  m_Name: "\u6D4B\u8BD5\u8868\u683C"
+  m_Script: {fileID: 11500000, guid: 6a01ec3aac8e9904fbf4da5905a84210, type: 3}
+  m_Name: "\u6D4B\u8BD5\u7A00\u758F\u8868\u683C\u8D44\u4EA7"
   m_EditorClassIdentifier: 
-  _settingsAsset: {fileID: 1986227602225722616}
+  _settingsAsset: {fileID: 263919232804577225}
   _datas:
     _entries:
     - _key: 1
@@ -20,53 +20,23 @@ MonoBehaviour:
         value:
           _entries:
           - _key: 1
-            _value: 
-          - _key: 2
-            _value: 
-          _comparerClassName: 
-    - _key: 2
-      _value:
-        value:
-          _entries:
-          - _key: 1
-            _value: 
-          - _key: 2
-            _value: 
-          _comparerClassName: 
-    - _key: 3
-      _value:
-        value:
-          _entries:
-          - _key: 1
-            _value: 
-          - _key: 2
-            _value: 
+            _value:
+              _value: 
+              a: 0
+              b: 0
           _comparerClassName: 
     - _key: 4
       _value:
         value:
           _entries:
-          - _key: 1
-            _value: 
-          - _key: 2
-            _value: 
-          _comparerClassName: 
-    - _key: 5
-      _value:
-        value:
-          _entries:
-          - _key: 1
-            _value: 
-          - _key: 2
-            _value: 
-          _comparerClassName: 
-    - _key: 7
-      _value:
-        value:
-          _entries: []
+          - _key: 3
+            _value:
+              _value: 
+              a: 6
+              b: 0
           _comparerClassName: 
     _comparerClassName: 
---- !u!114 &1986227602225722616
+--- !u!114 &263919232804577225
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -83,8 +53,8 @@ MonoBehaviour:
     _tableDetailViewWidth: 200
     _alwaysShowFields: 1
     _forceDefaultRowHeight: 0
-    _defaultRowHight: 23
-    _defaultColumnWidth: 120
+    _defaultRowHight: 46
+    _defaultColumnWidth: 150
     _rowsHight:
       _entries: []
       _comparerClassName: 

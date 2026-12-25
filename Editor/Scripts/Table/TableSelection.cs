@@ -18,21 +18,35 @@ namespace Framework.Editor
         Cell,
         Row,
         Column,
+        All,
     }
 
     /// <summary>
-    /// 单元格、整行、整列选区。点击表头选中整行或整列，按住拖动连续选，Ctrl 追加。
+    /// 单元格、整行、整列和全表选区。整行、整列、全表只做标记，所属格子视为选中。
+    /// 取消其中个别格子时写入对应黑名单。点击表头选中整行或整列，按住拖动连续选，Ctrl 追加。
+    /// 按住 Shift 再点击，从当前锚点扩到这一格、这一行或这一列，效果和拖拽相同。Ctrl+Shift 在已有选区上追加这一段。
     /// 方向键移动焦点。按住 Shift 再按方向键，效果和从锚点拖到新焦点一样。按住 Ctrl 再按方向键，效果和 Ctrl 点击目标格一样。
     /// 点在字段上时不抢走 Unity 的控件，只记录选区；从字段拖到别的格子才开始框选。
     /// 虚格第一次点击只选中。再次点击已经是焦点的虚格，且没有按 Ctrl 或 Shift 时，松手才创建这一格。
     /// </summary>
     public sealed class TableSelection
     {
+        /// <summary>详情栏批量改已有实格的上限。超过后只改焦点格。</summary>
+        public const int BulkEditLimit = 256;
+
         readonly TableMetrics _metrics;
         readonly HashSet<long> _selectedCells = new HashSet<long>();
-        readonly HashSet<long> _selectionBase = new HashSet<long>();
+        readonly HashSet<int> _selectedRows = new HashSet<int>();
+        readonly HashSet<int> _selectedColumns = new HashSet<int>();
+        readonly HashSet<long> _allBlacklist = new HashSet<long>();
+        readonly Dictionary<int, HashSet<long>> _rowBlacklists = new Dictionary<int, HashSet<long>>();
+        readonly Dictionary<int, HashSet<long>> _columnBlacklists = new Dictionary<int, HashSet<long>>();
         readonly List<long> _selectionSwap = new List<long>();
+        readonly List<int> _indexSwap = new List<int>();
+        readonly SelectionSnapshot _selectionBase = new SelectionSnapshot();
+        readonly SelectionSnapshot _working = new SelectionSnapshot();
 
+        bool _selectAll;
         int _selectedRow = -1;
         int _selectedCol = -1;
         int _viewRowCount;
@@ -43,6 +57,8 @@ namespace Framework.Editor
         int _anchorCol = -1;
         int _extentRow = -1;
         int _extentCol = -1;
+        int _pressRow = -1;
+        int _pressCol = -1;
         TableSelectionKind _rangeKind;
         int _focusRowBackup = -1;
         int _focusColBackup = -1;
@@ -50,9 +66,12 @@ namespace Framework.Editor
         bool _dragging;
         bool _fromField;
         bool _additive;
+        bool _extendRange;
         bool _createFocusedHole;
         bool _keyboardExtending;
         bool _keyboardAdditive;
+        bool _pressedAxisMarked;
+        bool _pressedAxisHadBlacklist;
 
         Vector2 _scroll;
         Rect _columnHeaderView;
@@ -77,9 +96,42 @@ namespace Framework.Editor
             get { return _selectedCol; }
         }
 
+        public bool HasSelection
+        {
+            get
+            {
+                return _selectAll
+                    || _selectedRows.Count > 0
+                    || _selectedColumns.Count > 0
+                    || _selectedCells.Count > 0;
+            }
+        }
+
+        public bool SelectAllMarked
+        {
+            get { return _selectAll; }
+        }
+
+        public bool HasAxisMarks
+        {
+            get { return _selectedRows.Count > 0 || _selectedColumns.Count > 0; }
+        }
+
+        public bool HasUnboundedMarks
+        {
+            get { return _selectAll || HasAxisMarks; }
+        }
+
         public int Count
         {
-            get { return _selectedCells.Count; }
+            get
+            {
+                if (!HasSelection)
+                    return 0;
+                if (HasUnboundedMarks)
+                    return Math.Max(2, _selectedCells.Count + 2);
+                return _selectedCells.Count;
+            }
         }
 
         public int ViewRowCount
@@ -108,10 +160,10 @@ namespace Framework.Editor
 
         public void Clear()
         {
-            bool had = _selectedRow >= 0 || _selectedCol >= 0 || _selectedCells.Count > 0;
+            bool had = HasSelection || _selectedRow >= 0 || _selectedCol >= 0;
             _selectedRow = -1;
             _selectedCol = -1;
-            _selectedCells.Clear();
+            ClearMarks();
             ResetRange();
             EndDrag();
             if (had)
@@ -120,51 +172,78 @@ namespace Framework.Editor
 
         public bool IsCellSelected(int row, int column)
         {
-            return row >= 0 && column >= 0 && _selectedCells.Contains(PackCell(row, column));
+            if (row < 0 || column < 0)
+                return false;
+
+            long key = PackCell(row, column);
+            if (_selectedCells.Contains(key))
+                return true;
+            if (_selectAll && !_allBlacklist.Contains(key))
+                return true;
+            if (_selectedRows.Contains(row) && !BlacklistContains(_rowBlacklists, row, key))
+                return true;
+            if (_selectedColumns.Contains(column) && !BlacklistContains(_columnBlacklists, column, key))
+                return true;
+            return false;
         }
 
-        /// <summary>当前选区的最小、最大行列。没有选中格时返回 false。</summary>
+        /// <summary>当前选区的最小、最大行列。没有选中格时返回 false。全表和整行、整列用当前视口范围，只供绘制和命中。</summary>
         public bool TryGetBounds(out int rowMin, out int columnMin, out int rowMax, out int columnMax)
         {
             rowMin = -1;
             columnMin = -1;
             rowMax = -1;
             columnMax = -1;
-            if (_selectedCells.Count == 0)
+            if (!HasSelection)
                 return false;
 
-            bool first = true;
+            if (_selectAll)
+            {
+                if (_viewRowCount <= 0 || _viewColumnCount <= 0)
+                    return false;
+                rowMin = 0;
+                columnMin = 0;
+                rowMax = _viewRowCount - 1;
+                columnMax = _viewColumnCount - 1;
+                return true;
+            }
+
+            bool any = false;
+            if (_selectedRows.Count > 0 && _viewColumnCount > 0)
+            {
+                foreach (int row in _selectedRows)
+                {
+                    IncludeBound(row, 0, ref rowMin, ref columnMin, ref rowMax, ref columnMax, ref any);
+                    IncludeBound(row, _viewColumnCount - 1, ref rowMin, ref columnMin, ref rowMax, ref columnMax, ref any);
+                }
+            }
+
+            if (_selectedColumns.Count > 0 && _viewRowCount > 0)
+            {
+                foreach (int column in _selectedColumns)
+                {
+                    IncludeBound(0, column, ref rowMin, ref columnMin, ref rowMax, ref columnMax, ref any);
+                    IncludeBound(_viewRowCount - 1, column, ref rowMin, ref columnMin, ref rowMax, ref columnMax, ref any);
+                }
+            }
+
             foreach (long key in _selectedCells)
             {
                 int row;
                 int column;
                 UnpackCell(key, out row, out column);
-                if (first)
-                {
-                    rowMin = row;
-                    rowMax = row;
-                    columnMin = column;
-                    columnMax = column;
-                    first = false;
-                    continue;
-                }
-
-                if (row < rowMin)
-                    rowMin = row;
-                if (row > rowMax)
-                    rowMax = row;
-                if (column < columnMin)
-                    columnMin = column;
-                if (column > columnMax)
-                    columnMax = column;
+                IncludeBound(row, column, ref rowMin, ref columnMin, ref rowMax, ref columnMax, ref any);
             }
 
-            return true;
+            return any;
         }
 
-        /// <summary>选中格是否铺满其包围矩形。拖动替换只在这种选区上启用。</summary>
+        /// <summary>选中格是否铺满其包围矩形。拖动替换只在有限单元格矩形上启用。</summary>
         public bool IsRectangular()
         {
+            if (HasUnboundedMarks)
+                return false;
+
             int rowMin;
             int columnMin;
             int rowMax;
@@ -189,29 +268,164 @@ namespace Framework.Editor
             return true;
         }
 
-        /// <summary>把当前选中格抄到调用方的列表里。行列交错存放：row, column, row, column。</summary>
+        /// <summary>把当前视口里选中的格子抄到调用方的列表里。行列交错存放：row, column, row, column。</summary>
         public void CopySelectedCells(List<int> destination)
         {
             if (destination == null)
                 return;
 
             destination.Clear();
+            if (!HasUnboundedMarks)
+            {
+                foreach (long key in _selectedCells)
+                {
+                    int row;
+                    int column;
+                    UnpackCell(key, out row, out column);
+                    destination.Add(row);
+                    destination.Add(column);
+                }
+                return;
+            }
+
+            for (int row = 0; row < _viewRowCount; row++)
+            {
+                for (int column = 0; column < _viewColumnCount; column++)
+                {
+                    if (!IsCellSelected(row, column))
+                        continue;
+                    destination.Add(row);
+                    destination.Add(column);
+                }
+            }
+        }
+
+        /// <summary>统计模型里已有且被选中的实格。达到 stopAfter 后提前结束。</summary>
+        public int CountExistingSelected(ITableModel model, int stopAfter)
+        {
+            if (model == null || !HasSelection)
+                return 0;
+
+            int count = 0;
+            int rowCount = model.RowCount;
+            int columnCount = model.ColumnCount;
+            for (int row = 0; row < rowCount; row++)
+            {
+                for (int column = 0; column < columnCount; column++)
+                {
+                    if (!IsCellSelected(row, column) || !model.HasCell(row, column))
+                        continue;
+                    count++;
+                    if (stopAfter > 0 && count >= stopAfter)
+                        return count;
+                }
+            }
+
+            return count;
+        }
+
+        /// <summary>收集已有实格。超过 limit 时只留下焦点格，并返回 false。</summary>
+        public bool CollectExistingSelected(ITableModel model, List<int> rows, List<int> columns, int limit)
+        {
+            if (rows == null || columns == null)
+                return false;
+
+            rows.Clear();
+            columns.Clear();
+            if (model == null || !HasSelection)
+                return true;
+
+            int rowCount = model.RowCount;
+            int columnCount = model.ColumnCount;
+            for (int row = 0; row < rowCount; row++)
+            {
+                for (int column = 0; column < columnCount; column++)
+                {
+                    if (!IsCellSelected(row, column) || !model.HasCell(row, column))
+                        continue;
+                    rows.Add(row);
+                    columns.Add(column);
+                    if (limit > 0 && rows.Count > limit)
+                    {
+                        rows.Clear();
+                        columns.Clear();
+                        if (_selectedRow >= 0 && _selectedCol >= 0 && model.HasCell(_selectedRow, _selectedCol))
+                        {
+                            rows.Add(_selectedRow);
+                            columns.Add(_selectedCol);
+                        }
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>有限单元格选区里被选中的格子，含虚格。整行、整列、全表不走这条。</summary>
+        public void CollectFiniteSelected(List<int> rows, List<int> columns)
+        {
+            if (rows == null || columns == null)
+                return;
+
+            rows.Clear();
+            columns.Clear();
+            if (HasUnboundedMarks)
+                return;
+
             foreach (long key in _selectedCells)
             {
                 int row;
                 int column;
                 UnpackCell(key, out row, out column);
-                destination.Add(row);
-                destination.Add(column);
+                rows.Add(row);
+                columns.Add(column);
             }
+        }
+
+        public string FormatSelectionLabel()
+        {
+            string focus = _selectedRow >= 0 && _selectedCol >= 0
+                ? "行 " + (_selectedRow + 1) + "    列 " + (_selectedCol + 1)
+                : string.Empty;
+
+            if (_selectAll)
+            {
+                string text = "已选全表";
+                if (_allBlacklist.Count > 0)
+                    text += "    排除 " + _allBlacklist.Count + " 格";
+                return string.IsNullOrEmpty(focus) ? text : text + "    " + focus;
+            }
+
+            if (HasAxisMarks)
+            {
+                string text = string.Empty;
+                if (_selectedRows.Count > 0)
+                    text = "已选 " + _selectedRows.Count + " 行";
+                if (_selectedColumns.Count > 0)
+                {
+                    if (text.Length > 0)
+                        text += "    ";
+                    text += "已选 " + _selectedColumns.Count + " 列";
+                }
+
+                int excluded = CountAxisBlacklist();
+                if (excluded > 0)
+                    text += "    排除 " + excluded + " 格";
+                return string.IsNullOrEmpty(focus) ? text : text + "    " + focus;
+            }
+
+            if (_selectedCells.Count > 1)
+                return "已选 " + _selectedCells.Count + " 格    " + focus;
+            return focus;
         }
 
         /// <summary>选中一块矩形，并把焦点放到指定格。焦点不在矩形内时改到左上角。</summary>
         public void SelectRange(int row0, int column0, int row1, int column1, int focusRow, int focusColumn)
         {
-            _selectedCells.Clear();
+            ClearMarks();
             AddBlock(TableSelectionKind.Cell, row0, column0, row1, column1);
-            if (_selectedCells.Count == 0)
+            if (!HasSelection)
             {
                 _selectedRow = -1;
                 _selectedCol = -1;
@@ -237,6 +451,12 @@ namespace Framework.Editor
             Notify();
         }
 
+        public void SelectAll()
+        {
+            ApplySelectAll();
+            Notify();
+        }
+
         /// <summary>按当前滚动和视口，把窗口坐标落到格子上。拖动替换在滚动结束后用这一套命中。</summary>
         public bool TryHitCell(Vector2 mouse, out int row, out int column)
         {
@@ -259,38 +479,43 @@ namespace Framework.Editor
             get { return _scrollViewport; }
         }
 
+        public HeaderMark AllMark()
+        {
+            if (!_selectAll)
+                return HasSelection ? HeaderMark.Partial : HeaderMark.None;
+            return _allBlacklist.Count > 0 ? HeaderMark.Partial : HeaderMark.Full;
+        }
+
         public HeaderMark RowMark(int row)
         {
-            if (_viewColumnCount <= 0)
-                return _selectedRow == row ? HeaderMark.Full : HeaderMark.None;
-
-            int selected = 0;
-            for (int column = 0; column < _viewColumnCount; column++)
-            {
-                if (IsCellSelected(row, column))
-                    selected++;
-            }
-
-            if (selected <= 0)
+            if (row < 0)
                 return HeaderMark.None;
-            return selected >= _viewColumnCount ? HeaderMark.Full : HeaderMark.Partial;
+
+            if (_selectedRows.Contains(row))
+                return BlacklistEmpty(_rowBlacklists, row) ? HeaderMark.Full : HeaderMark.Partial;
+
+            if (_selectAll)
+                return BlacklistHasRow(_allBlacklist, row) ? HeaderMark.Partial : HeaderMark.Full;
+
+            if (RowHasSelectedCell(row))
+                return HeaderMark.Partial;
+            return HeaderMark.None;
         }
 
         public HeaderMark ColumnMark(int column)
         {
-            if (_viewRowCount <= 0)
-                return _selectedCol == column ? HeaderMark.Full : HeaderMark.None;
-
-            int selected = 0;
-            for (int row = 0; row < _viewRowCount; row++)
-            {
-                if (IsCellSelected(row, column))
-                    selected++;
-            }
-
-            if (selected <= 0)
+            if (column < 0)
                 return HeaderMark.None;
-            return selected >= _viewRowCount ? HeaderMark.Full : HeaderMark.Partial;
+
+            if (_selectedColumns.Contains(column))
+                return BlacklistEmpty(_columnBlacklists, column) ? HeaderMark.Full : HeaderMark.Partial;
+
+            if (_selectAll)
+                return BlacklistHasColumn(_allBlacklist, column) ? HeaderMark.Partial : HeaderMark.Full;
+
+            if (ColumnHasSelectedCell(column))
+                return HeaderMark.Partial;
+            return HeaderMark.None;
         }
 
         public void PressCell(Rect rect, int row, int column, bool blocked, bool fromField)
@@ -306,6 +531,11 @@ namespace Framework.Editor
         public void PressColumn(Rect rect, int column, bool blocked)
         {
             HandlePress(rect, TableSelectionKind.Column, 0, column, blocked, false);
+        }
+
+        public void PressAll(Rect rect, bool blocked)
+        {
+            HandlePress(rect, TableSelectionKind.All, 0, 0, blocked, false);
         }
 
         public void Move(KeyCode keyCode, int rowCount, int columnCount)
@@ -355,7 +585,7 @@ namespace Framework.Editor
 
         public void SetOnlyCell(int row, int column)
         {
-            _selectedCells.Clear();
+            ClearMarks();
             _selectedRow = row;
             _selectedCol = column;
             if (row >= 0 && column >= 0)
@@ -379,7 +609,7 @@ namespace Framework.Editor
 
         public void FocusPointerRow(int row)
         {
-            if (!IsRowFullySelected(row))
+            if (!_selectedRows.Contains(row) || _selectAll)
             {
                 _dragKind = TableSelectionKind.Row;
                 _anchorRow = row;
@@ -401,7 +631,7 @@ namespace Framework.Editor
 
         public void FocusPointerColumn(int column)
         {
-            if (!IsColumnFullySelected(column))
+            if (!_selectedColumns.Contains(column) || _selectAll)
             {
                 _dragKind = TableSelectionKind.Column;
                 _anchorRow = 0;
@@ -434,7 +664,7 @@ namespace Framework.Editor
             else if (_selectedRow >= newRowCount)
                 _selectedRow = newRowCount - 1;
 
-            Remap(value => MapRemovedIndex(value, row), value => value);
+            RemapMarks(value => MapRemovedIndex(value, row), value => value);
             RemapRange(value => MapRemovedIndex(value, row), value => value);
             EnsureFocusInSelection();
             RepairRange();
@@ -443,7 +673,7 @@ namespace Framework.Editor
 
         public void AfterDeleteColumn(int column, int newColumnCount)
         {
-            Remap(value => value, value => MapRemovedIndex(value, column));
+            RemapMarks(value => value, value => MapRemovedIndex(value, column));
             _selectedCol = MapRemovedIndex(_selectedCol, column);
             if (_selectedCol < 0)
             {
@@ -461,7 +691,7 @@ namespace Framework.Editor
         public void AfterMoveRow(int from, int to)
         {
             _selectedRow = AdjustMovedIndex(_selectedRow, from, to);
-            Remap(value => AdjustMovedIndex(value, from, to), value => value);
+            RemapMarks(value => AdjustMovedIndex(value, from, to), value => value);
             RemapRange(value => AdjustMovedIndex(value, from, to), value => value);
             EnsureFocusInSelection();
             RepairRange();
@@ -471,7 +701,7 @@ namespace Framework.Editor
         public void AfterMoveColumn(int from, int to)
         {
             _selectedCol = AdjustMovedIndex(_selectedCol, from, to);
-            Remap(value => value, value => AdjustMovedIndex(value, from, to));
+            RemapMarks(value => value, value => AdjustMovedIndex(value, from, to));
             RemapRange(value => value, value => AdjustMovedIndex(value, from, to));
             EnsureFocusInSelection();
             RepairRange();
@@ -487,11 +717,11 @@ namespace Framework.Editor
 
             if (rowCount == 0)
             {
-                if (_selectedRow >= 0 || _selectedCol >= 0 || _selectedCells.Count > 0)
+                if (HasSelection || _selectedRow >= 0 || _selectedCol >= 0)
                 {
                     _selectedRow = -1;
                     _selectedCol = -1;
-                    _selectedCells.Clear();
+                    ClearMarks();
                     ResetRange();
                     Notify();
                 }
@@ -519,35 +749,23 @@ namespace Framework.Editor
                 changed = true;
             }
 
-            if (_selectedCells.Count == 0)
+            changed |= ClampIndexSet(_selectedRows, rowCount);
+            changed |= ClampIndexSet(_selectedColumns, columnCount);
+            changed |= ClampBlacklistMap(_rowBlacklists, rowCount, columnCount, true);
+            changed |= ClampBlacklistMap(_columnBlacklists, rowCount, columnCount, false);
+            changed |= ClampCellSet(_selectedCells, rowCount, columnCount);
+            changed |= ClampCellSet(_allBlacklist, rowCount, columnCount);
+
+            if (!HasSelection)
             {
                 if (changed)
                     Notify();
                 return;
             }
 
-            _selectionSwap.Clear();
-            foreach (long key in _selectedCells)
-            {
-                int row;
-                int column;
-                UnpackCell(key, out row, out column);
-                if (row >= 0 && row < rowCount && column >= 0 && column < columnCount)
-                    _selectionSwap.Add(key);
-            }
-
-            if (_selectionSwap.Count == _selectedCells.Count)
-            {
-                if (changed)
-                    Notify();
-                return;
-            }
-
-            _selectedCells.Clear();
-            for (int i = 0; i < _selectionSwap.Count; i++)
-                _selectedCells.Add(_selectionSwap[i]);
             RepairRange();
-            Notify();
+            if (changed)
+                Notify();
         }
 
         /// <summary>
@@ -578,12 +796,15 @@ namespace Framework.Editor
                 || (_fromField && current.rawType == UnityEngine.EventType.MouseDrag);
             if (draggingEvent)
             {
+                if (_dragKind == TableSelectionKind.All)
+                    return;
+
                 if (_fromField && !_dragging)
                 {
                     int nextRow;
                     int nextColumn;
                     if (TryHit(current.mousePosition, out nextRow, out nextColumn)
-                        && (nextRow != _anchorRow || nextColumn != _anchorCol))
+                        && (nextRow != _pressRow || nextColumn != _pressCol))
                     {
                         _dragging = true;
                         GUIUtility.hotControl = _dragId;
@@ -628,17 +849,22 @@ namespace Framework.Editor
                 && !current.shift
                 && model != null
                 && model.CanCreateCell
-                && _anchorRow >= 0 && _anchorRow < _viewRowCount
-                && _anchorCol >= 0 && _anchorCol < _viewColumnCount
-                && !model.HasCell(_anchorRow, _anchorCol);
-            int holeRow = _anchorRow;
-            int holeColumn = _anchorCol;
+                && _pressRow >= 0 && _pressRow < _viewRowCount
+                && _pressCol >= 0 && _pressCol < _viewColumnCount
+                && !model.HasCell(_pressRow, _pressCol);
+            int holeRow = _pressRow;
+            int holeColumn = _pressCol;
             int hitRow;
             int hitColumn;
-            if (wasDragging && TryHit(current.mousePosition, out hitRow, out hitColumn))
+            if (wasDragging && _dragKind != TableSelectionKind.All && TryHit(current.mousePosition, out hitRow, out hitColumn))
                 ApplySelectionRange(hitRow, hitColumn);
-            else if (_additive && !wasDragging)
-                Toggle(_dragKind, _anchorRow, _anchorCol);
+            else if (!wasDragging && !_extendRange && _dragKind != TableSelectionKind.All)
+            {
+                if (_additive)
+                    Toggle(_dragKind, _pressRow, _pressCol);
+                else if (_pressedAxisMarked && (_dragKind == TableSelectionKind.Row || _dragKind == TableSelectionKind.Column))
+                    ApplyRepeatAxisSelect();
+            }
 
             EndDrag();
             if (wasDragging || !fromField)
@@ -658,7 +884,10 @@ namespace Framework.Editor
             _fromField = false;
             _dragKind = TableSelectionKind.None;
             _additive = false;
+            _extendRange = false;
             _createFocusedHole = false;
+            _pressedAxisMarked = false;
+            _pressedAxisHadBlacklist = false;
         }
 
         void HandlePress(Rect rect, TableSelectionKind kind, int row, int column, bool blocked, bool fromField)
@@ -672,10 +901,23 @@ namespace Framework.Editor
             if (!fromField && GUIUtility.hotControl != 0)
                 return;
 
+            int previousAnchorRow = _anchorRow;
+            int previousAnchorCol = _anchorCol;
+            TableSelectionKind previousRangeKind = _rangeKind;
+            int previousFocusRow = _selectedRow;
+            int previousFocusCol = _selectedCol;
+            bool extendRange = current.shift && kind != TableSelectionKind.All;
+            int anchorRow = row;
+            int anchorCol = column;
+            if (extendRange)
+                ResolveShiftAnchor(kind, previousAnchorRow, previousAnchorCol, previousRangeKind, previousFocusRow, previousFocusCol, row, column, out anchorRow, out anchorCol);
+
             _dragId = id;
             _dragKind = kind;
-            _anchorRow = row;
-            _anchorCol = column;
+            _pressRow = row;
+            _pressCol = column;
+            _anchorRow = anchorRow;
+            _anchorCol = anchorCol;
             _extentRow = row;
             _extentCol = column;
             _rangeKind = kind;
@@ -684,17 +926,37 @@ namespace Framework.Editor
             _dragging = false;
             _fromField = fromField;
             _additive = current.control;
+            _extendRange = extendRange;
             _createFocusedHole = kind == TableSelectionKind.Cell
                 && !fromField
                 && !current.control
+                && !current.command
                 && !current.shift
                 && _selectedRow == row
                 && _selectedCol == column
                 && IsCellSelected(row, column);
             _focusRowBackup = _selectedRow;
             _focusColBackup = _selectedCol;
-            CopyCells(_selectedCells, _selectionBase);
-            if (!_additive)
+            CaptureSnapshot(_selectionBase);
+            _pressedAxisMarked = false;
+            _pressedAxisHadBlacklist = false;
+            if (kind == TableSelectionKind.Row)
+            {
+                _pressedAxisMarked = !_selectAll && _selectedRows.Contains(row);
+                _pressedAxisHadBlacklist = !BlacklistEmpty(_rowBlacklists, row);
+            }
+            else if (kind == TableSelectionKind.Column)
+            {
+                _pressedAxisMarked = !_selectAll && _selectedColumns.Contains(column);
+                _pressedAxisHadBlacklist = !BlacklistEmpty(_columnBlacklists, column);
+            }
+
+            if (kind == TableSelectionKind.All)
+            {
+                ApplySelectAll();
+                Notify();
+            }
+            else if (extendRange || !_additive)
             {
                 ApplySelectionRange(row, column);
                 FocusFromAnchor();
@@ -713,6 +975,67 @@ namespace Framework.Editor
             current.Use();
             if (Repaint != null)
                 Repaint();
+        }
+
+        void ResolveShiftAnchor(
+            TableSelectionKind kind,
+            int previousAnchorRow,
+            int previousAnchorCol,
+            TableSelectionKind previousRangeKind,
+            int focusRow,
+            int focusColumn,
+            int pressRow,
+            int pressColumn,
+            out int anchorRow,
+            out int anchorCol)
+        {
+            if (previousRangeKind == kind)
+            {
+                if (kind == TableSelectionKind.Row && previousAnchorRow >= 0)
+                {
+                    anchorRow = previousAnchorRow;
+                    anchorCol = 0;
+                    return;
+                }
+
+                if (kind == TableSelectionKind.Column && previousAnchorCol >= 0)
+                {
+                    anchorRow = 0;
+                    anchorCol = previousAnchorCol;
+                    return;
+                }
+
+                if (kind == TableSelectionKind.Cell && previousAnchorRow >= 0 && previousAnchorCol >= 0)
+                {
+                    anchorRow = previousAnchorRow;
+                    anchorCol = previousAnchorCol;
+                    return;
+                }
+            }
+
+            if (kind == TableSelectionKind.Row)
+            {
+                anchorRow = focusRow >= 0 ? focusRow : pressRow;
+                anchorCol = 0;
+                return;
+            }
+
+            if (kind == TableSelectionKind.Column)
+            {
+                anchorRow = 0;
+                anchorCol = focusColumn >= 0 ? focusColumn : pressColumn;
+                return;
+            }
+
+            if (focusRow >= 0 && focusColumn >= 0)
+            {
+                anchorRow = focusRow;
+                anchorCol = focusColumn;
+                return;
+            }
+
+            anchorRow = pressRow;
+            anchorCol = pressColumn;
         }
 
         bool TryHit(Vector2 mouse, out int row, out int column)
@@ -759,12 +1082,10 @@ namespace Framework.Editor
 
         void ApplySelectionRange(int row, int column)
         {
-            _selectedCells.Clear();
             if (_additive)
-            {
-                foreach (long key in _selectionBase)
-                    _selectedCells.Add(key);
-            }
+                RestoreSnapshot(_selectionBase);
+            else
+                ClearMarks();
 
             AddBlock(_dragKind, _anchorRow, _anchorCol, row, column);
             _extentRow = row;
@@ -778,31 +1099,31 @@ namespace Framework.Editor
         {
             int rowCount = _viewRowCount;
             int columnCount = _viewColumnCount;
+            if (kind == TableSelectionKind.All)
+            {
+                ApplySelectAll();
+                return;
+            }
+
             if (kind == TableSelectionKind.Row)
             {
-                if (rowCount <= 0 || columnCount <= 0)
+                if (rowCount <= 0)
                     return;
                 int from = Mathf.Clamp(Mathf.Min(row0, row1), 0, rowCount - 1);
                 int to = Mathf.Clamp(Mathf.Max(row0, row1), 0, rowCount - 1);
                 for (int row = from; row <= to; row++)
-                {
-                    for (int column = 0; column < columnCount; column++)
-                        _selectedCells.Add(PackCell(row, column));
-                }
+                    MarkRow(row);
                 return;
             }
 
             if (kind == TableSelectionKind.Column)
             {
-                if (rowCount <= 0 || columnCount <= 0)
+                if (columnCount <= 0)
                     return;
                 int from = Mathf.Clamp(Mathf.Min(column0, column1), 0, columnCount - 1);
                 int to = Mathf.Clamp(Mathf.Max(column0, column1), 0, columnCount - 1);
                 for (int column = from; column <= to; column++)
-                {
-                    for (int row = 0; row < rowCount; row++)
-                        _selectedCells.Add(PackCell(row, column));
-                }
+                    MarkColumn(column);
                 return;
             }
 
@@ -816,34 +1137,45 @@ namespace Framework.Editor
             for (int row = rowFrom; row <= rowTo; row++)
             {
                 for (int column = columnFrom; column <= columnTo; column++)
-                    _selectedCells.Add(PackCell(row, column));
+                    SelectCell(row, column);
             }
         }
 
         void Toggle(TableSelectionKind kind, int row, int column)
         {
+            if (kind == TableSelectionKind.All)
+            {
+                ApplySelectAll();
+                Notify();
+                return;
+            }
+
             if (kind == TableSelectionKind.Row)
             {
-                if (_viewColumnCount <= 0)
-                {
-                    _selectedRow = _selectedRow == row ? -1 : row;
-                    RememberRange(TableSelectionKind.Row, _selectedRow, 0, _selectedRow, 0);
-                    Notify();
-                    return;
-                }
+                if (_selectAll)
+                    ClearSelectAllKeepFocus();
 
-                if (IsRowFullySelected(row))
+                if (_selectedRows.Contains(row))
                 {
-                    for (int c = 0; c < _viewColumnCount; c++)
-                        _selectedCells.Remove(PackCell(row, c));
+                    if (!BlacklistEmpty(_rowBlacklists, row))
+                        ClearBlacklist(_rowBlacklists, row);
+                    else
+                        UnmarkRow(row);
+                }
+                else
+                    MarkRow(row);
+
+                if (HasSelection)
+                {
+                    _selectedRow = row;
+                    if (_viewColumnCount > 0 && (_selectedCol < 0 || _selectedCol >= _viewColumnCount))
+                        _selectedCol = 0;
                     EnsureFocusInSelection();
                 }
                 else
                 {
-                    for (int c = 0; c < _viewColumnCount; c++)
-                        _selectedCells.Add(PackCell(row, c));
-                    _selectedRow = row;
-                    _selectedCol = 0;
+                    _selectedRow = -1;
+                    _selectedCol = -1;
                 }
 
                 RememberRange(TableSelectionKind.Row, _selectedRow, 0, _selectedRow, 0);
@@ -853,26 +1185,30 @@ namespace Framework.Editor
 
             if (kind == TableSelectionKind.Column)
             {
-                if (_viewRowCount <= 0)
-                {
-                    _selectedCol = _selectedCol == column ? -1 : column;
-                    RememberRange(TableSelectionKind.Column, 0, _selectedCol, 0, _selectedCol);
-                    Notify();
-                    return;
-                }
+                if (_selectAll)
+                    ClearSelectAllKeepFocus();
 
-                if (IsColumnFullySelected(column))
+                if (_selectedColumns.Contains(column))
                 {
-                    for (int r = 0; r < _viewRowCount; r++)
-                        _selectedCells.Remove(PackCell(r, column));
+                    if (!BlacklistEmpty(_columnBlacklists, column))
+                        ClearBlacklist(_columnBlacklists, column);
+                    else
+                        UnmarkColumn(column);
+                }
+                else
+                    MarkColumn(column);
+
+                if (HasSelection)
+                {
+                    _selectedCol = column;
+                    if (_viewRowCount > 0 && (_selectedRow < 0 || _selectedRow >= _viewRowCount))
+                        _selectedRow = 0;
                     EnsureFocusInSelection();
                 }
                 else
                 {
-                    for (int r = 0; r < _viewRowCount; r++)
-                        _selectedCells.Add(PackCell(r, column));
-                    _selectedCol = column;
-                    _selectedRow = 0;
+                    _selectedRow = -1;
+                    _selectedCol = -1;
                 }
 
                 RememberRange(TableSelectionKind.Column, 0, _selectedCol, 0, _selectedCol);
@@ -880,24 +1216,159 @@ namespace Framework.Editor
                 return;
             }
 
-            long key = PackCell(row, column);
-            if (!_selectedCells.Remove(key))
+            if (IsCellSelected(row, column))
             {
-                _selectedCells.Add(key);
-                _selectedRow = row;
-                _selectedCol = column;
-                RememberRange(TableSelectionKind.Cell, row, column, row, column);
+                DeselectCell(row, column);
+                EnsureFocusInSelection();
+                RememberRange(TableSelectionKind.Cell, _selectedRow, _selectedCol, _selectedRow, _selectedCol);
                 Notify();
                 return;
             }
 
-            EnsureFocusInSelection();
-            RememberRange(TableSelectionKind.Cell, _selectedRow, _selectedCol, _selectedRow, _selectedCol);
+            SelectCell(row, column);
+            _selectedRow = row;
+            _selectedCol = column;
+            RememberRange(TableSelectionKind.Cell, row, column, row, column);
             Notify();
+        }
+
+        void ApplyRepeatAxisSelect()
+        {
+            RestoreSnapshot(_selectionBase);
+            _selectedRow = _focusRowBackup;
+            _selectedCol = _focusColBackup;
+            if (_dragKind == TableSelectionKind.Row)
+            {
+                int row = _pressRow;
+                if (_pressedAxisHadBlacklist)
+                    ClearBlacklist(_rowBlacklists, row);
+                else
+                    UnmarkRow(row);
+                RememberRange(TableSelectionKind.Row, row, 0, row, 0);
+            }
+            else if (_dragKind == TableSelectionKind.Column)
+            {
+                int column = _pressCol;
+                if (_pressedAxisHadBlacklist)
+                    ClearBlacklist(_columnBlacklists, column);
+                else
+                    UnmarkColumn(column);
+                RememberRange(TableSelectionKind.Column, 0, column, 0, column);
+            }
+
+            if (!HasSelection)
+            {
+                _selectedRow = -1;
+                _selectedCol = -1;
+            }
+            else
+                EnsureFocusInSelection();
+            Notify();
+        }
+
+        void ApplySelectAll()
+        {
+            ClearMarks();
+            _selectAll = true;
+            if (_viewRowCount > 0 && _viewColumnCount > 0)
+            {
+                if (_selectedRow < 0 || _selectedRow >= _viewRowCount)
+                    _selectedRow = 0;
+                if (_selectedCol < 0 || _selectedCol >= _viewColumnCount)
+                    _selectedCol = 0;
+            }
+
+            RememberRange(TableSelectionKind.All, 0, 0, 0, 0);
+        }
+
+        void ClearSelectAllKeepFocus()
+        {
+            _selectAll = false;
+            _allBlacklist.Clear();
+        }
+
+        void MarkRow(int row)
+        {
+            if (row < 0)
+                return;
+            ClearSelectAllKeepFocus();
+            _selectedRows.Add(row);
+            ClearBlacklist(_rowBlacklists, row);
+            RemoveCellsInRow(row);
+        }
+
+        void MarkColumn(int column)
+        {
+            if (column < 0)
+                return;
+            ClearSelectAllKeepFocus();
+            _selectedColumns.Add(column);
+            ClearBlacklist(_columnBlacklists, column);
+            RemoveCellsInColumn(column);
+        }
+
+        void UnmarkRow(int row)
+        {
+            _selectedRows.Remove(row);
+            ClearBlacklist(_rowBlacklists, row);
+        }
+
+        void UnmarkColumn(int column)
+        {
+            _selectedColumns.Remove(column);
+            ClearBlacklist(_columnBlacklists, column);
+        }
+
+        void SelectCell(int row, int column)
+        {
+            if (row < 0 || column < 0)
+                return;
+
+            long key = PackCell(row, column);
+            _allBlacklist.Remove(key);
+            RemoveFromBlacklist(_rowBlacklists, row, key);
+            RemoveFromBlacklist(_columnBlacklists, column, key);
+            if (!CoveredByMarks(row, column, key))
+                _selectedCells.Add(key);
+            else
+                _selectedCells.Remove(key);
+        }
+
+        void DeselectCell(int row, int column)
+        {
+            long key = PackCell(row, column);
+            _selectedCells.Remove(key);
+            if (_selectAll)
+                _allBlacklist.Add(key);
+            if (_selectedRows.Contains(row))
+                AddToBlacklist(_rowBlacklists, row, key);
+            if (_selectedColumns.Contains(column))
+                AddToBlacklist(_columnBlacklists, column, key);
+        }
+
+        bool CoveredByMarks(int row, int column, long key)
+        {
+            if (_selectAll && !_allBlacklist.Contains(key))
+                return true;
+            if (_selectedRows.Contains(row) && !BlacklistContains(_rowBlacklists, row, key))
+                return true;
+            if (_selectedColumns.Contains(column) && !BlacklistContains(_columnBlacklists, column, key))
+                return true;
+            return false;
         }
 
         void FocusFromAnchor()
         {
+            if (_dragKind == TableSelectionKind.All)
+            {
+                if (_selectedRow < 0)
+                    _selectedRow = _viewRowCount > 0 ? 0 : -1;
+                if (_selectedCol < 0)
+                    _selectedCol = _viewColumnCount > 0 ? 0 : -1;
+                Notify();
+                return;
+            }
+
             if (_dragKind == TableSelectionKind.Row)
             {
                 _selectedRow = _anchorRow;
@@ -921,7 +1392,7 @@ namespace Framework.Editor
 
         void RestoreSelectionBase()
         {
-            CopyCells(_selectionBase, _selectedCells);
+            RestoreSnapshot(_selectionBase);
             _selectedRow = _focusRowBackup;
             _selectedCol = _focusColBackup;
             RememberRange(TableSelectionKind.Cell, _selectedRow, _selectedCol, _selectedRow, _selectedCol);
@@ -936,7 +1407,7 @@ namespace Framework.Editor
                 _keyboardExtending = true;
                 _keyboardAdditive = control;
                 if (control)
-                    CopyCells(_selectedCells, _selectionBase);
+                    CaptureSnapshot(_selectionBase);
             }
 
             int extentRow = _extentRow;
@@ -946,6 +1417,8 @@ namespace Framework.Editor
             _extentCol = extentCol;
 
             TableSelectionKind kind = _rangeKind == TableSelectionKind.None ? TableSelectionKind.Cell : _rangeKind;
+            if (kind == TableSelectionKind.All)
+                kind = TableSelectionKind.Cell;
             _dragKind = kind;
             _additive = control;
             ApplySelectionRange(_extentRow, _extentCol);
@@ -1054,10 +1527,36 @@ namespace Framework.Editor
         {
             if (_selectedRow >= 0 && _selectedCol >= 0 && IsCellSelected(_selectedRow, _selectedCol))
                 return;
-            if (_selectedCells.Count == 0)
+            if (!HasSelection)
             {
                 if (_selectedRow >= 0 && _selectedCol >= 0)
                     _selectedCells.Add(PackCell(_selectedRow, _selectedCol));
+                return;
+            }
+
+            if (_selectAll)
+            {
+                if (TryFindUnblacklisted(_allBlacklist, out _selectedRow, out _selectedCol))
+                    return;
+            }
+
+            foreach (int row in _selectedRows)
+            {
+                int column = FirstSelectedColumnInRow(row);
+                if (column < 0)
+                    continue;
+                _selectedRow = row;
+                _selectedCol = column;
+                return;
+            }
+
+            foreach (int column in _selectedColumns)
+            {
+                int row = FirstSelectedRowInColumn(column);
+                if (row < 0)
+                    continue;
+                _selectedRow = row;
+                _selectedCol = column;
                 return;
             }
 
@@ -1068,13 +1567,369 @@ namespace Framework.Editor
             }
         }
 
-        void Remap(Func<int, int> mapRow, Func<int, int> mapColumn)
+        void RemapMarks(Func<int, int> mapRow, Func<int, int> mapColumn)
         {
-            if (_selectedCells.Count == 0)
+            RemapIndexSet(_selectedRows, mapRow);
+            RemapIndexSet(_selectedColumns, mapColumn);
+            RemapCellSet(_selectedCells, mapRow, mapColumn);
+            RemapCellSet(_allBlacklist, mapRow, mapColumn);
+            RemapBlacklistMap(_rowBlacklists, mapRow, mapColumn, mapRow);
+            RemapBlacklistMap(_columnBlacklists, mapRow, mapColumn, mapColumn);
+        }
+
+        void ClearMarks()
+        {
+            _selectAll = false;
+            _selectedCells.Clear();
+            _selectedRows.Clear();
+            _selectedColumns.Clear();
+            _allBlacklist.Clear();
+            _rowBlacklists.Clear();
+            _columnBlacklists.Clear();
+        }
+
+        void RemoveCellsInRow(int row)
+        {
+            _selectionSwap.Clear();
+            foreach (long key in _selectedCells)
+            {
+                int cellRow;
+                int cellColumn;
+                UnpackCell(key, out cellRow, out cellColumn);
+                if (cellRow != row)
+                    _selectionSwap.Add(key);
+            }
+
+            _selectedCells.Clear();
+            for (int i = 0; i < _selectionSwap.Count; i++)
+                _selectedCells.Add(_selectionSwap[i]);
+        }
+
+        void RemoveCellsInColumn(int column)
+        {
+            _selectionSwap.Clear();
+            foreach (long key in _selectedCells)
+            {
+                int cellRow;
+                int cellColumn;
+                UnpackCell(key, out cellRow, out cellColumn);
+                if (cellColumn != column)
+                    _selectionSwap.Add(key);
+            }
+
+            _selectedCells.Clear();
+            for (int i = 0; i < _selectionSwap.Count; i++)
+                _selectedCells.Add(_selectionSwap[i]);
+        }
+
+        bool RowHasSelectedCell(int row)
+        {
+            foreach (long key in _selectedCells)
+            {
+                int cellRow;
+                int cellColumn;
+                UnpackCell(key, out cellRow, out cellColumn);
+                if (cellRow == row)
+                    return true;
+            }
+
+            foreach (int column in _selectedColumns)
+            {
+                if (IsCellSelected(row, column))
+                    return true;
+            }
+
+            return false;
+        }
+
+        bool ColumnHasSelectedCell(int column)
+        {
+            foreach (long key in _selectedCells)
+            {
+                int cellRow;
+                int cellColumn;
+                UnpackCell(key, out cellRow, out cellColumn);
+                if (cellColumn == column)
+                    return true;
+            }
+
+            foreach (int row in _selectedRows)
+            {
+                if (IsCellSelected(row, column))
+                    return true;
+            }
+
+            return false;
+        }
+
+        int FirstSelectedColumnInRow(int row)
+        {
+            int limit = _viewColumnCount > 0 ? _viewColumnCount : 1;
+            for (int column = 0; column < limit; column++)
+            {
+                if (IsCellSelected(row, column))
+                    return column;
+            }
+
+            return -1;
+        }
+
+        int FirstSelectedRowInColumn(int column)
+        {
+            int limit = _viewRowCount > 0 ? _viewRowCount : 1;
+            for (int row = 0; row < limit; row++)
+            {
+                if (IsCellSelected(row, column))
+                    return row;
+            }
+
+            return -1;
+        }
+
+        bool TryFindUnblacklisted(HashSet<long> blacklist, out int row, out int column)
+        {
+            row = 0;
+            column = 0;
+            int rows = _viewRowCount > 0 ? _viewRowCount : 1;
+            int columns = _viewColumnCount > 0 ? _viewColumnCount : 1;
+            for (int r = 0; r < rows; r++)
+            {
+                for (int c = 0; c < columns; c++)
+                {
+                    if (!blacklist.Contains(PackCell(r, c)))
+                    {
+                        row = r;
+                        column = c;
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        int CountAxisBlacklist()
+        {
+            int count = 0;
+            foreach (KeyValuePair<int, HashSet<long>> pair in _rowBlacklists)
+            {
+                if (pair.Value != null)
+                    count += pair.Value.Count;
+            }
+
+            foreach (KeyValuePair<int, HashSet<long>> pair in _columnBlacklists)
+            {
+                if (pair.Value != null)
+                    count += pair.Value.Count;
+            }
+
+            return count;
+        }
+
+        void CaptureSnapshot(SelectionSnapshot snapshot)
+        {
+            snapshot.SelectAll = _selectAll;
+            CopyCells(_selectedCells, snapshot.Cells);
+            CopyInts(_selectedRows, snapshot.Rows);
+            CopyInts(_selectedColumns, snapshot.Columns);
+            CopyCells(_allBlacklist, snapshot.AllBlacklist);
+            CopyBlacklists(_rowBlacklists, snapshot.RowBlacklists);
+            CopyBlacklists(_columnBlacklists, snapshot.ColumnBlacklists);
+        }
+
+        void RestoreSnapshot(SelectionSnapshot snapshot)
+        {
+            _selectAll = snapshot.SelectAll;
+            CopyCells(snapshot.Cells, _selectedCells);
+            CopyInts(snapshot.Rows, _selectedRows);
+            CopyInts(snapshot.Columns, _selectedColumns);
+            CopyCells(snapshot.AllBlacklist, _allBlacklist);
+            CopyBlacklists(snapshot.RowBlacklists, _rowBlacklists);
+            CopyBlacklists(snapshot.ColumnBlacklists, _columnBlacklists);
+        }
+
+        static void IncludeBound(
+            int row,
+            int column,
+            ref int rowMin,
+            ref int columnMin,
+            ref int rowMax,
+            ref int columnMax,
+            ref bool any)
+        {
+            if (!any)
+            {
+                rowMin = row;
+                rowMax = row;
+                columnMin = column;
+                columnMax = column;
+                any = true;
+                return;
+            }
+
+            if (row < rowMin)
+                rowMin = row;
+            if (row > rowMax)
+                rowMax = row;
+            if (column < columnMin)
+                columnMin = column;
+            if (column > columnMax)
+                columnMax = column;
+        }
+
+        static bool BlacklistContains(Dictionary<int, HashSet<long>> map, int index, long key)
+        {
+            HashSet<long> set;
+            return map.TryGetValue(index, out set) && set != null && set.Contains(key);
+        }
+
+        static bool BlacklistEmpty(Dictionary<int, HashSet<long>> map, int index)
+        {
+            HashSet<long> set;
+            return !map.TryGetValue(index, out set) || set == null || set.Count == 0;
+        }
+
+        static void ClearBlacklist(Dictionary<int, HashSet<long>> map, int index)
+        {
+            map.Remove(index);
+        }
+
+        static void AddToBlacklist(Dictionary<int, HashSet<long>> map, int index, long key)
+        {
+            HashSet<long> set;
+            if (!map.TryGetValue(index, out set) || set == null)
+            {
+                set = new HashSet<long>();
+                map[index] = set;
+            }
+
+            set.Add(key);
+        }
+
+        static void RemoveFromBlacklist(Dictionary<int, HashSet<long>> map, int index, long key)
+        {
+            HashSet<long> set;
+            if (!map.TryGetValue(index, out set) || set == null)
+                return;
+            set.Remove(key);
+            if (set.Count == 0)
+                map.Remove(index);
+        }
+
+        static bool BlacklistHasRow(HashSet<long> blacklist, int row)
+        {
+            foreach (long key in blacklist)
+            {
+                int cellRow;
+                int cellColumn;
+                UnpackCell(key, out cellRow, out cellColumn);
+                if (cellRow == row)
+                    return true;
+            }
+
+            return false;
+        }
+
+        static bool BlacklistHasColumn(HashSet<long> blacklist, int column)
+        {
+            foreach (long key in blacklist)
+            {
+                int cellRow;
+                int cellColumn;
+                UnpackCell(key, out cellRow, out cellColumn);
+                if (cellColumn == column)
+                    return true;
+            }
+
+            return false;
+        }
+
+        static bool ClampIndexSet(HashSet<int> set, int count)
+        {
+            List<int> remove = null;
+            foreach (int value in set)
+            {
+                if (value >= 0 && value < count)
+                    continue;
+                if (remove == null)
+                    remove = new List<int>();
+                remove.Add(value);
+            }
+
+            if (remove == null)
+                return false;
+
+            for (int i = 0; i < remove.Count; i++)
+                set.Remove(remove[i]);
+            return true;
+        }
+
+        bool ClampCellSet(HashSet<long> set, int rowCount, int columnCount)
+        {
+            if (set.Count == 0)
+                return false;
+
+            _selectionSwap.Clear();
+            foreach (long key in set)
+            {
+                int row;
+                int column;
+                UnpackCell(key, out row, out column);
+                if (row >= 0 && row < rowCount && column >= 0 && column < columnCount)
+                    _selectionSwap.Add(key);
+            }
+
+            if (_selectionSwap.Count == set.Count)
+                return false;
+
+            set.Clear();
+            for (int i = 0; i < _selectionSwap.Count; i++)
+                set.Add(_selectionSwap[i]);
+            return true;
+        }
+
+        bool ClampBlacklistMap(Dictionary<int, HashSet<long>> map, int rowCount, int columnCount, bool rowKeys)
+        {
+            _indexSwap.Clear();
+            foreach (KeyValuePair<int, HashSet<long>> pair in map)
+            {
+                int limit = rowKeys ? rowCount : columnCount;
+                if (pair.Key < 0 || pair.Key >= limit)
+                    _indexSwap.Add(pair.Key);
+                else if (pair.Value != null)
+                    ClampCellSet(pair.Value, rowCount, columnCount);
+            }
+
+            if (_indexSwap.Count == 0)
+                return false;
+
+            for (int i = 0; i < _indexSwap.Count; i++)
+                map.Remove(_indexSwap[i]);
+            return true;
+        }
+
+        void RemapIndexSet(HashSet<int> set, Func<int, int> map)
+        {
+            _indexSwap.Clear();
+            foreach (int value in set)
+            {
+                int next = map(value);
+                if (next >= 0)
+                    _indexSwap.Add(next);
+            }
+
+            set.Clear();
+            for (int i = 0; i < _indexSwap.Count; i++)
+                set.Add(_indexSwap[i]);
+        }
+
+        void RemapCellSet(HashSet<long> set, Func<int, int> mapRow, Func<int, int> mapColumn)
+        {
+            if (set.Count == 0)
                 return;
 
             _selectionSwap.Clear();
-            foreach (long key in _selectedCells)
+            foreach (long key in set)
             {
                 int row;
                 int column;
@@ -1085,35 +1940,40 @@ namespace Framework.Editor
                     _selectionSwap.Add(PackCell(nextRow, nextColumn));
             }
 
-            _selectedCells.Clear();
+            set.Clear();
             for (int i = 0; i < _selectionSwap.Count; i++)
-                _selectedCells.Add(_selectionSwap[i]);
+                set.Add(_selectionSwap[i]);
         }
 
-        bool IsRowFullySelected(int row)
+        void RemapBlacklistMap(
+            Dictionary<int, HashSet<long>> map,
+            Func<int, int> mapRow,
+            Func<int, int> mapColumn,
+            Func<int, int> mapKey)
         {
-            if (_viewColumnCount <= 0)
-                return _selectedRow == row;
-            for (int column = 0; column < _viewColumnCount; column++)
+            if (map.Count == 0)
+                return;
+
+            Dictionary<int, HashSet<long>> next = _working.RowBlacklists;
+            CopyBlacklists(map, next);
+            map.Clear();
+            foreach (KeyValuePair<int, HashSet<long>> pair in next)
             {
-                if (!IsCellSelected(row, column))
-                    return false;
+                int key = mapKey(pair.Key);
+                if (key < 0 || pair.Value == null)
+                    continue;
+                RemapCellSet(pair.Value, mapRow, mapColumn);
+                if (pair.Value.Count == 0)
+                    continue;
+                HashSet<long> existing;
+                if (map.TryGetValue(key, out existing) && existing != null)
+                {
+                    foreach (long cell in pair.Value)
+                        existing.Add(cell);
+                }
+                else
+                    map[key] = pair.Value;
             }
-
-            return true;
-        }
-
-        bool IsColumnFullySelected(int column)
-        {
-            if (_viewRowCount <= 0)
-                return _selectedCol == column;
-            for (int row = 0; row < _viewRowCount; row++)
-            {
-                if (!IsCellSelected(row, column))
-                    return false;
-            }
-
-            return true;
         }
 
         static int AdjustMovedIndex(int selected, int from, int to)
@@ -1162,10 +2022,44 @@ namespace Framework.Editor
                 destination.Add(key);
         }
 
+        static void CopyInts(HashSet<int> source, HashSet<int> destination)
+        {
+            destination.Clear();
+            foreach (int value in source)
+                destination.Add(value);
+        }
+
+        static void CopyBlacklists(Dictionary<int, HashSet<long>> source, Dictionary<int, HashSet<long>> destination)
+        {
+            destination.Clear();
+            foreach (KeyValuePair<int, HashSet<long>> pair in source)
+            {
+                HashSet<long> copy = new HashSet<long>();
+                if (pair.Value != null)
+                {
+                    foreach (long key in pair.Value)
+                        copy.Add(key);
+                }
+
+                destination[pair.Key] = copy;
+            }
+        }
+
         void Notify()
         {
             if (Changed != null)
                 Changed();
+        }
+
+        sealed class SelectionSnapshot
+        {
+            public bool SelectAll;
+            public readonly HashSet<long> Cells = new HashSet<long>();
+            public readonly HashSet<int> Rows = new HashSet<int>();
+            public readonly HashSet<int> Columns = new HashSet<int>();
+            public readonly HashSet<long> AllBlacklist = new HashSet<long>();
+            public readonly Dictionary<int, HashSet<long>> RowBlacklists = new Dictionary<int, HashSet<long>>();
+            public readonly Dictionary<int, HashSet<long>> ColumnBlacklists = new Dictionary<int, HashSet<long>>();
         }
     }
 }

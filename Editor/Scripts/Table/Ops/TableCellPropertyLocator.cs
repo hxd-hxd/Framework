@@ -14,12 +14,6 @@ namespace Framework.Editor
             return serializedObject.FindProperty(DatasPropertyName);
         }
 
-        public static bool DatasIsArray(SerializedObject serializedObject)
-        {
-            SerializedProperty datas = FindDatas(serializedObject);
-            return datas != null && datas.isArray;
-        }
-
         public static SerializedProperty FindCell(SerializedObject serializedObject, int rowKey, int columnKey)
         {
             if (rowKey < 1 || columnKey < 1)

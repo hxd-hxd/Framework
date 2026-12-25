@@ -1,0 +1,65 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &-4818602664192665302
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2534aa8f07a7a80499bbf1f646980957, type: 3}
+  m_Name: "\u8BBE\u7F6E"
+  m_EditorClassIdentifier: 
+  settingsData:
+    _tableDetailViewOpen: 0
+    _tableDetailViewWidth: 200
+    _alwaysShowFields: 1
+    _forceDefaultRowHeight: 0
+    _defaultRowHight: 46
+    _defaultColumnWidth: 150
+    _rowsHight:
+      _entries: []
+      _comparerClassName: 
+    _columnsWidth:
+      _entries: []
+      _comparerClassName: 
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a5aac974cdc850143ab1c34c733eac48, type: 3}
+  m_Name: "\u6D4B\u8BD5\u7A20\u5BC6\u8868\u683C\u8D44\u4EA7"
+  m_EditorClassIdentifier: 
+  _settingsAsset: {fileID: -4818602664192665302}
+  _datas:
+  - value:
+    - _value: 
+      a: 0
+      b: 0
+    - _value: 
+      a: 0
+      b: 0
+    - _value: 
+      a: 6
+      b: 0
+  - value: []
+  - value: []
+  - value: []
+  - value: []
+  - value:
+    - _value: 
+      a: 0
+      b: 0
+    - _value: 
+      a: 0
+      b: 0
+    - _value: 
+      a: 0
+      b: 0

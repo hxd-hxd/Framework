@@ -6,14 +6,19 @@ using UnityEngine;
 namespace Framework.Table
 {
     /// <summary>
-    /// 用表格已有的查改删来插入、移动、复制行列。
+    /// 用表格已有的查改删来插入、删除、移动、复制行列。
     /// 不依赖某一种存储。键从 1 开始，缺键保持为空洞。
+    /// 删除行列时丢掉该键上的格子，后面的键按删除数整体前移。
     /// </summary>
     public static class TableStructureOps
     {
         public static void InsertRow(TableAssetBase table, int rowKey) => Invoke(nameof(InsertRowOf), table, rowKey, 0, false);
 
         public static void InsertColumn(TableAssetBase table, int columnKey) => Invoke(nameof(InsertColumnOf), table, columnKey, 0, false);
+
+        public static void DeleteRow(TableAssetBase table, int rowKey) => Invoke(nameof(DeleteRowOf), table, rowKey, 0, false);
+
+        public static void DeleteColumn(TableAssetBase table, int columnKey) => Invoke(nameof(DeleteColumnOf), table, columnKey, 0, false);
 
         public static void MoveRow(TableAssetBase table, int fromKey, int toKey) => Invoke(nameof(MoveRowOf), table, fromKey, toKey, true);
 
@@ -64,6 +69,30 @@ namespace Framework.Table
             rows.Sort();
             for (int i = 0; i < rows.Count; i++)
                 typed.SetCellData(rows[i], columnKey, typed.CreateData());
+        }
+
+        static void DeleteRowOf<T>(TableAssetBase table, int rowKey)
+        {
+            TableAssetBase<T> typed = As<T>(table);
+            if (typed == null || rowKey < 1) return;
+            int max = typed.maxRow;
+            if (max <= 0 || rowKey > max) return;
+
+            List<CellSlot<T>> slots = Capture(typed);
+            ClearRows(typed);
+            WriteShiftBack(typed, slots, rowKey, 0, true, false);
+        }
+
+        static void DeleteColumnOf<T>(TableAssetBase table, int columnKey)
+        {
+            TableAssetBase<T> typed = As<T>(table);
+            if (typed == null || columnKey < 1) return;
+            int max = typed.maxColumn;
+            if (max <= 0 || columnKey > max) return;
+
+            List<CellSlot<T>> slots = Capture(typed);
+            ClearRows(typed);
+            WriteShiftBack(typed, slots, 0, columnKey, false, true);
         }
 
         static void DuplicateRowOf<T>(TableAssetBase table, int rowKey)
@@ -186,6 +215,24 @@ namespace Framework.Table
                     row++;
                 if (shiftColumn && (includeKey ? column >= columnKey : column > columnKey))
                     column++;
+                table.SetCellData(row, column, slot.Value);
+            }
+        }
+
+        static void WriteShiftBack<T>(TableAssetBase<T> table, List<CellSlot<T>> slots, int rowKey, int columnKey, bool shiftRow, bool shiftColumn)
+        {
+            slots.Sort((left, right) => CompareSlot(left, right));
+            for (int i = 0; i < slots.Count; i++)
+            {
+                CellSlot<T> slot = slots[i];
+                if (shiftRow && slot.Row == rowKey) continue;
+                if (shiftColumn && slot.Column == columnKey) continue;
+                int row = slot.Row;
+                int column = slot.Column;
+                if (shiftRow && row > rowKey)
+                    row--;
+                if (shiftColumn && column > columnKey)
+                    column--;
                 table.SetCellData(row, column, slot.Value);
             }
         }

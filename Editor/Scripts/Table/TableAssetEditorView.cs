@@ -5,7 +5,12 @@ using UnityEngine;
 
 namespace Framework.Editor
 {
-    /// <summary>默认表格界面。检视面板和独立窗口共用，不区分具体存储。</summary>
+    /// <summary>
+    /// 默认表格界面。检视面板和独立窗口共用，不区分具体存储。
+    /// 按序列化顺序画资产字段，遇到表格数据换成表格。
+    /// Ctrl+C、Ctrl+V 复制粘贴整格，虚格也可以粘贴。在属性上右键可直接复制、粘贴该属性，格子和详情都适用。
+    /// 复制写入 Unity 剪贴板，可以和检视面板自带的复制、粘贴互相使用。详情栏字段有焦点时，Ctrl+C、Ctrl+V 交给 Unity 处理。
+    /// </summary>
     public sealed class TableAssetEditorView
     {
         readonly TableView _table = new TableView();
@@ -28,20 +33,7 @@ namespace Framework.Editor
             if (table == null || serializedObject == null)
                 return;
 
-            int id = table.GetInstanceID();
-            if (_model == null || _model.Table != table || id != _targetId)
-            {
-                _targetId = id;
-                _model = TableAssetTableModel.Create(table, serializedObject);
-                TableAssetClipboard clipboard = new TableAssetClipboard(_model);
-                _table.Model = _model;
-                _table.Cell = new TableAssetCellView(_model);
-                _table.Clipboard = clipboard;
-                _table.Transfer = clipboard;
-                _table.Detail = new TableAssetDetailView(_model);
-                _table.ClearSelection();
-            }
-
+            EnsureModel(table, serializedObject);
             _model.Bind(serializedObject);
             _table.Repaint = repaint;
             _table.Session.SerializedObject = serializedObject;
@@ -52,7 +44,7 @@ namespace Framework.Editor
             EditorGUI.indentLevel = 0;
             try
             {
-                _table.Draw(viewWidth, expand);
+                DrawSerializedFields(serializedObject, viewWidth, expand);
             }
             finally
             {
@@ -60,6 +52,58 @@ namespace Framework.Editor
             }
 
             _settings.Save(table, _table, _table.Metrics, _table.Detail, _table.Cell, _model.RowCount, _model.ColumnCount);
+        }
+
+        void EnsureModel(TableAssetBase table, SerializedObject serializedObject)
+        {
+            int id = table.GetInstanceID();
+            if (_model != null && _model.Table == table && id == _targetId)
+                return;
+
+            _targetId = id;
+            _model = TableAssetTableModel.Create(table, serializedObject);
+            SerializedTableClipboard clipboard = new SerializedTableClipboard(_model, _table.Selection);
+            _table.Model = _model;
+            _table.Cell = new TableAssetCellView(_model, clipboard);
+            _table.Clipboard = clipboard;
+            _table.Transfer = clipboard;
+            _table.Detail = new TableAssetDetailView(_model, clipboard);
+            _table.ClearSelection();
+        }
+
+        void DrawSerializedFields(SerializedObject serializedObject, float viewWidth, bool expand)
+        {
+            bool drewTable = false;
+            SerializedProperty iterator = serializedObject.GetIterator();
+            bool enterChildren = true;
+            while (iterator.NextVisible(enterChildren))
+            {
+                enterChildren = false;
+                if (iterator.propertyPath == "m_Script")
+                    continue;
+                if (iterator.name == "_settingsAsset")
+                    continue;
+                if (iterator.name == TableCellPropertyLocator.DatasPropertyName)
+                {
+                    EditorGUILayout.Space(4f);
+                    DrawTable(viewWidth, expand);
+                    drewTable = true;
+                    continue;
+                }
+
+                EditorGUILayout.PropertyField(iterator.Copy(), true);
+            }
+
+            if (!drewTable)
+            {
+                EditorGUILayout.HelpBox("找不到 " + TableCellPropertyLocator.DatasPropertyName + "。", MessageType.Warning);
+                DrawTable(viewWidth, expand);
+            }
+        }
+
+        void DrawTable(float viewWidth, bool expand)
+        {
+            _table.Draw(viewWidth, expand);
         }
     }
 }

@@ -50,6 +50,9 @@ namespace Framework.Table
         /// <summary>格子值类型。非泛型表没有具体值类型。</summary>
         public virtual Type CellType => null;
 
+        /// <summary>为 false 时，通用表格窗口不打开此表，留给专用编辑器。</summary>
+        public virtual bool UsesDefaultTableEditor => true;
+
         public abstract void CollectRowKeys(List<int> keys);
 
         public abstract void CollectColumnKeys(int row, List<int> keys);

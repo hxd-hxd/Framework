@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Framework.Editor
 {
-    /// <summary>按格子的序列化字段绘制。叶子画自身，复合格子画其中的单值字段。属性名按最长的一条对齐，列宽不超过单元格一半。内容超出行高时在格内滚动。</summary>
+    /// <summary>按格子的序列化字段绘制。叶子画自身，复合格子画其中的单值字段。属性名按最长的一条对齐，列宽不超过单元格一半。内容超出行高时在格内滚动。右键可以复制、粘贴整格，虚格也可以粘贴；点中字段时还可以复制、粘贴该属性。</summary>
     public sealed class TableAssetCellView : TableCellView
     {
         const float ReadPadLeft = 6f;
@@ -17,15 +17,19 @@ namespace Framework.Editor
         const float WheelScale = 20f;
 
         readonly TableAssetTableModel _model;
+        readonly SerializedTableClipboard _clipboard;
         readonly List<FieldSlot> _fields = new List<FieldSlot>(4);
         readonly Dictionary<long, float> _scrollY = new Dictionary<long, float>();
+        readonly Dictionary<long, ReadSnapshot> _readCache = new Dictionary<long, ReadSnapshot>();
         static GUIStyle _clipStyle;
         int _fieldCount = -1;
         int _fieldCountGeneration = -1;
+        int _readGeneration = -1;
 
-        public TableAssetCellView(TableAssetTableModel model)
+        public TableAssetCellView(TableAssetTableModel model, SerializedTableClipboard clipboard)
         {
             _model = model;
+            _clipboard = clipboard;
         }
 
         struct FieldSlot
@@ -33,6 +37,20 @@ namespace Framework.Editor
             public Rect Rect;
             public SerializedProperty Property;
             public GUIContent Label;
+        }
+
+        struct ReadLine
+        {
+            public string Name;
+            public string Value;
+        }
+
+        sealed class ReadSnapshot
+        {
+            public bool Composite;
+            public float LabelWidth;
+            public float ViewWidth;
+            public ReadLine[] Lines;
         }
 
         public override bool DeclaresContentRowHeight
@@ -56,6 +74,7 @@ namespace Framework.Editor
                 return;
             _fieldCountGeneration = generation;
             _fieldCount = -1;
+            ClearReadCache(generation);
         }
 
         public override void Prepare(TableContext context)
@@ -103,6 +122,28 @@ namespace Framework.Editor
             return Hit(mouse) >= 0;
         }
 
+        public override bool PopulateMenu(GenericMenu menu, TableContext context)
+        {
+            if (_clipboard == null || menu == null || context == null)
+                return false;
+
+            if (context.Exists)
+            {
+                SerializedProperty hit = HitField(context);
+                SerializedProperty cell = _model != null ? _model.GetCell(context.Row, context.Column) : null;
+                _clipboard.RememberEditedPath(hit != null && cell != null
+                    ? SerializedTableClipboard.RelativePath(cell, hit)
+                    : null);
+                if (hit != null)
+                    _clipboard.AddPropertyMenuItems(menu, hit, context.Row, context.Column, context.Session);
+            }
+
+            if (menu.GetItemCount() > 0)
+                menu.AddSeparator("");
+            _clipboard.AddCellMenuItems(menu, context.Row, context.Column, context.Exists, context.Session);
+            return true;
+        }
+
         public override bool TryHandleWheel(TableContext context)
         {
             if (context == null || !context.Exists)
@@ -147,6 +188,8 @@ namespace Framework.Editor
 
             if (ShowsEditor(context))
                 Prepare(context);
+
+            RememberClickedField(context);
 
             GUI.BeginClip(view);
             try
@@ -196,8 +239,8 @@ namespace Framework.Editor
 
         void DrawRead(TableContext context, Rect view, float scroll)
         {
-            SerializedProperty cell = _model != null ? _model.GetCell(context.Row, context.Column) : null;
-            if (cell == null)
+            ReadSnapshot snap = GetReadSnapshot(context, view.width);
+            if (snap == null || snap.Lines == null || snap.Lines.Length == 0)
                 return;
 
             Rect content = new Rect(ReadPadLeft, 0f, Mathf.Max(0f, view.width - ReadPadLeft - ReadPadRight), view.height);
@@ -205,31 +248,86 @@ namespace Framework.Editor
             float y = ContentPadTop - scroll;
             GUIStyle style = ClipStyle();
 
-            if (!IsComposite(cell))
+            if (!snap.Composite)
             {
-                GUI.Label(new Rect(content.x, y, content.width, line), Format(cell), style);
+                GUI.Label(new Rect(content.x, y, content.width, line), snap.Lines[0].Value ?? string.Empty, style);
                 return;
             }
 
+            for (int i = 0; i < snap.Lines.Length; i++)
+            {
+                DrawReadLine(content, y, line, snap.LabelWidth, snap.Lines[i].Name, snap.Lines[i].Value, style);
+                y += line + FieldGap;
+            }
+        }
+
+        ReadSnapshot GetReadSnapshot(TableContext context, float viewWidth)
+        {
+            if (context == null)
+                return null;
+
+            ClearReadCache(context.ContentGeneration);
+            long key = CellKey(context.Row, context.Column);
+            ReadSnapshot snap;
+            if (_readCache.TryGetValue(key, out snap) && snap != null && Mathf.Approximately(snap.ViewWidth, viewWidth))
+                return snap;
+
+            snap = BuildReadSnapshot(context, viewWidth);
+            _readCache[key] = snap;
+            return snap;
+        }
+
+        ReadSnapshot BuildReadSnapshot(TableContext context, float viewWidth)
+        {
+            ReadSnapshot snap = new ReadSnapshot();
+            snap.ViewWidth = viewWidth;
+            SerializedProperty cell = _model != null ? _model.GetCell(context.Row, context.Column) : null;
+            if (cell == null)
+            {
+                snap.Lines = new ReadLine[0];
+                return snap;
+            }
+
+            if (!IsComposite(cell))
+            {
+                snap.Composite = false;
+                snap.Lines = new[]
+                {
+                    new ReadLine { Value = Format(cell) }
+                };
+                return snap;
+            }
+
             List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(cell, true);
+            List<ReadLine> lines = new List<ReadLine>(children.Count);
             float widest = 0f;
             for (int i = 0; i < children.Count; i++)
             {
                 if (!IsSingle(children[i]))
                     continue;
-                float width = TableCellLayout.MeasureLabelWidth(LabelName(children[i]));
+                string name = LabelName(children[i]);
+                float width = TableCellLayout.MeasureLabelWidth(name);
                 if (width > widest)
                     widest = width;
+                lines.Add(new ReadLine
+                {
+                    Name = name,
+                    Value = Format(children[i])
+                });
             }
 
-            float labelWidth = TableCellLayout.ResolveAlignedLabelWidth(widest, view.width);
-            for (int i = 0; i < children.Count; i++)
-            {
-                if (!IsSingle(children[i]))
-                    continue;
-                DrawReadLine(content, y, line, labelWidth, LabelName(children[i]), Format(children[i]), style);
-                y += line + FieldGap;
-            }
+            snap.Composite = true;
+            snap.LabelWidth = TableCellLayout.ResolveAlignedLabelWidth(widest, viewWidth);
+            snap.Lines = lines.ToArray();
+            return snap;
+        }
+
+        void ClearReadCache(int generation)
+        {
+            if (_readGeneration == generation)
+                return;
+            _readGeneration = generation;
+            _readCache.Clear();
         }
 
         static void DrawReadLine(Rect content, float y, float line, float labelWidth, string name, string value, GUIStyle style)
@@ -300,6 +398,40 @@ namespace Framework.Editor
             y += line + FieldGap;
         }
 
+        void RememberClickedField(TableContext context)
+        {
+            if (_clipboard == null || context == null || !ShowsEditor(context))
+                return;
+
+            UnityEngine.Event current = UnityEngine.Event.current;
+            if (current == null || current.type != UnityEngine.EventType.MouseDown || current.button != 0)
+                return;
+
+            SerializedProperty hit = HitField(context);
+            if (hit == null)
+                return;
+
+            SerializedProperty cell = _model != null ? _model.GetCell(context.Row, context.Column) : null;
+            _clipboard.RememberEdited(cell, hit);
+        }
+
+        SerializedProperty HitField(TableContext context)
+        {
+            if (context == null || UnityEngine.Event.current == null)
+                return null;
+
+            Vector2 mouse = UnityEngine.Event.current.mousePosition;
+            if (!context.Rect.Contains(mouse))
+                return null;
+            if (Overflows(context.Rect) && ScrollBarRect(context.Rect).Contains(mouse))
+                return null;
+
+            int index = Hit(mouse);
+            if (index < 0)
+                return null;
+            return _fields[index].Property;
+        }
+
         int Hit(Vector2 mouse)
         {
             for (int i = _fields.Count - 1; i >= 0; i--)
@@ -315,8 +447,6 @@ namespace Framework.Editor
             if (property == null)
                 return string.Empty;
             string name = string.IsNullOrEmpty(property.displayName) ? property.name : property.displayName;
-            if (name == "_value" || name == "value")
-                return string.Empty;
             return name ?? string.Empty;
         }
 
@@ -324,7 +454,6 @@ namespace Framework.Editor
         {
             return property != null
                 && property.propertyType == SerializedPropertyType.Generic
-                && property.hasVisibleChildren
                 && !property.isArray;
         }
 
@@ -344,6 +473,7 @@ namespace Framework.Editor
                 return;
             _fieldCountGeneration = context.ContentGeneration;
             _fieldCount = -1;
+            ClearReadCache(context.ContentGeneration);
         }
 
         float ContentHeight()

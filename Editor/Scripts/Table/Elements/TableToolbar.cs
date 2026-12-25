@@ -18,7 +18,7 @@ namespace Framework.Editor
         static readonly GUIContent DuplicateRowContent = new GUIContent("复制行", "复制选中行");
         static readonly GUIContent DeleteRowContent = new GUIContent("删除行", "删除选中行");
         static readonly GUIContent DeleteColumnContent = new GUIContent("删除列", "删除选中列（较短的行若没有这一列则不变）");
-        static readonly GUIContent ClearCellContent = new GUIContent("清空", "清空选中格的全部字段");
+        static readonly GUIContent ClearCellContent = new GUIContent("清空", "清空选中实格的全部字段");
         static readonly GUIContent ColumnWidthContent = new GUIContent("列宽", "清掉各列专属列宽，并把默认列宽设成这个值");
         static readonly GUIContent RowHeightContent = new GUIContent("行高", "清掉各行专属行高，并把默认行高设成这个值");
         static readonly GUIContent ForceDefaultContent = new GUIContent(
@@ -60,7 +60,7 @@ namespace Framework.Editor
             int selectedColumn = selection != null ? selection.FocusColumn : -1;
             bool hasRow = selectedRow >= 0 && selectedRow < rowCount;
             bool hasColumn = selectedColumn >= 0 && selectedColumn < columnCount;
-            bool hasCell = hasRow && hasColumn && model.HasCell(selectedRow, selectedColumn);
+            bool hasCell = selection != null && selection.CountExistingSelected(model, 1) > 0;
 
             Entry[] entries = Build(model, rowCount, hasRow, hasColumn, hasCell);
             DrawWrapping(

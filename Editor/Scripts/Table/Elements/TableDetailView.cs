@@ -1,11 +1,12 @@
 using System;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
 namespace Framework.Editor
 {
     /// <summary>
-    /// 格子详情的通用内容：标题、展开收起、滚动、选中说明、创建清空删除，以及可选的属性列表。
+    /// 格子详情的通用内容：标题、展开收起、滚动、选中说明、创建焦点虚格、清空删除选中实格，以及可选的属性列表。
     /// 不认识具体字段。左右或上下的位置、分隔线拖拽由 <see cref="TableView"/> 负责。
     /// 属性名列宽按当前显示文字收紧，不超过原来的标签列宽，也不窄于两个字。内容区用剩下的宽度。
     /// 默认收起。结构修改走 <see cref="TableEditSession"/> 的延迟提交。
@@ -199,14 +200,19 @@ namespace Framework.Editor
             int column = selection != null ? selection.FocusColumn : -1;
             if (context == null || context.Model == null || selection == null || row < 0 || column < 0)
             {
-                EditorGUILayout.HelpBox("选中一格后，可以在这里编辑字段，或清空、删除该格。", MessageType.Info);
+                EditorGUILayout.HelpBox("选中格子后，可以在这里编辑字段，或清空、删除选中的实格。", MessageType.Info);
                 return;
             }
 
-            string selectionLabel = "行 " + (row + 1) + "    列 " + (column + 1);
-            if (selection.Count > 1)
-                selectionLabel = "已选 " + selection.Count + " 格    " + selectionLabel;
+            string selectionLabel = selection.FormatSelectionLabel();
+            if (string.IsNullOrEmpty(selectionLabel))
+                selectionLabel = "行 " + (row + 1) + "    列 " + (column + 1);
             EditorGUILayout.LabelField(selectionLabel, EditorStyles.miniBoldLabel);
+            if (context.Model != null && selection.HasUnboundedMarks &&
+                selection.CountExistingSelected(context.Model, TableSelection.BulkEditLimit + 1) > TableSelection.BulkEditLimit)
+            {
+                EditorGUILayout.HelpBox("选中的实格超过 " + TableSelection.BulkEditLimit + " 个，详情栏只改焦点格。", MessageType.Info);
+            }
 
             DrawBeforeProperties(context);
             DrawProperties(context);
@@ -317,31 +323,31 @@ namespace Framework.Editor
             if (model == null)
                 return;
 
+            TableSelection selection = context.Selection;
             bool exists = model.HasCell(row, column);
-            EditorGUILayout.Space(4f);
-            if (!exists)
-            {
-                if (!model.CanCreateCell)
-                    return;
-                if (GUILayout.Button(CreateContent) && _deferred == null)
-                {
-                    TableView view = context.View;
-                    _deferred = () =>
-                    {
-                        if (view != null)
-                            view.CreateCell(row, column, "创建格子", false);
-                    };
-                }
-
+            int selectedCount = selection != null ? selection.CountExistingSelected(model, 0) : 0;
+            bool canCreate = !exists && model.CanCreateCell;
+            bool clear = selectedCount > 0 && model.CanClearCell;
+            bool delete = selectedCount > 0 && model.CanDeleteCell;
+            if (!canCreate && !clear && !delete)
                 return;
+
+            EditorGUILayout.Space(4f);
+            TableView owner = context.View;
+            if (canCreate && GUILayout.Button(CreateContent) && _deferred == null)
+            {
+                _deferred = () =>
+                {
+                    if (owner != null)
+                        owner.CreateCell(row, column, "创建格子", false);
+                };
             }
 
-            bool clear = model.CanClearCell;
-            bool delete = model.CanDeleteCell;
             if (!clear && !delete)
                 return;
 
-            TableView owner = context.View;
+            string clearUndo = selectedCount > 1 ? "清空选中格" : "清空格子";
+            string deleteUndo = selectedCount > 1 ? "删除选中格" : "删除格子";
             if (clear && delete)
             {
                 EditorGUILayout.BeginHorizontal();
@@ -354,13 +360,13 @@ namespace Framework.Editor
                     _deferred = () =>
                     {
                         if (owner != null)
-                            owner.ClearCell(row, column, "清空格子", false);
+                            owner.ClearSelectedCells(clearUndo, false);
                     };
                 else if (deleteClicked)
                     _deferred = () =>
                     {
                         if (owner != null)
-                            owner.DeleteCell(row, column, "删除格子", false);
+                            owner.DeleteSelectedCells(deleteUndo, false);
                     };
                 return;
             }
@@ -369,13 +375,13 @@ namespace Framework.Editor
                 _deferred = () =>
                 {
                     if (owner != null)
-                        owner.ClearCell(row, column, "清空格子", false);
+                        owner.ClearSelectedCells(clearUndo, false);
                 };
             if (delete && GUILayout.Button(DeleteContent) && _deferred == null)
                 _deferred = () =>
                 {
                     if (owner != null)
-                        owner.DeleteCell(row, column, "删除格子", false);
+                        owner.DeleteSelectedCells(deleteUndo, false);
                 };
         }
 
@@ -442,16 +448,16 @@ namespace Framework.Editor
             TableSelection selection = context != null ? context.Selection : null;
             if (model == null || selection == null || !model.CanCreateCell)
                 return false;
+            if (selection.HasUnboundedMarks)
+                return false;
 
-            int rows = selection.ViewRowCount;
-            int columns = selection.ViewColumnCount;
-            for (int row = 0; row < rows; row++)
+            List<int> selectedRows = new List<int>();
+            List<int> selectedColumns = new List<int>();
+            selection.CollectFiniteSelected(selectedRows, selectedColumns);
+            for (int i = 0; i < selectedRows.Count; i++)
             {
-                for (int column = 0; column < columns; column++)
-                {
-                    if (selection.IsCellSelected(row, column) && !model.HasCell(row, column))
-                        return true;
-                }
+                if (!model.HasCell(selectedRows[i], selectedColumns[i]))
+                    return true;
             }
 
             return false;
@@ -460,32 +466,25 @@ namespace Framework.Editor
         void CopySelected(TableContext context, out int[] rows, out int[] columns)
         {
             TableSelection selection = context != null ? context.Selection : null;
-            int viewRows = selection != null ? selection.ViewRowCount : 0;
-            int viewColumns = selection != null ? selection.ViewColumnCount : 0;
-            int count = 0;
-            for (int row = 0; row < viewRows; row++)
+            ITableModel model = context != null ? context.Model : null;
+            List<int> selectedRows = new List<int>();
+            List<int> selectedColumns = new List<int>();
+            if (selection == null)
             {
-                for (int column = 0; column < viewColumns; column++)
-                {
-                    if (selection.IsCellSelected(row, column))
-                        count++;
-                }
+                rows = new int[0];
+                columns = new int[0];
+                return;
             }
 
-            rows = new int[count];
-            columns = new int[count];
-            int index = 0;
-            for (int row = 0; row < viewRows; row++)
+            if (selection.HasUnboundedMarks)
             {
-                for (int column = 0; column < viewColumns; column++)
-                {
-                    if (!selection.IsCellSelected(row, column))
-                        continue;
-                    rows[index] = row;
-                    columns[index] = column;
-                    index++;
-                }
+                selection.CollectExistingSelected(model, selectedRows, selectedColumns, TableSelection.BulkEditLimit);
             }
+            else
+                selection.CollectFiniteSelected(selectedRows, selectedColumns);
+
+            rows = selectedRows.ToArray();
+            columns = selectedColumns.ToArray();
         }
 
         static GUIStyle CollapsedStyle()

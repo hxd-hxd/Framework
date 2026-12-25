@@ -5,19 +5,19 @@ namespace Framework.Editor
 {
     /// <summary>
     /// 列表表格的单元格外壳。正文仍由子类画。
-    /// 虚格可以拖入类型匹配的资产来创建，右键可以复制、粘贴整格。点中字段时的属性菜单由子类先加。
+    /// 虚格可以拖入类型匹配的资产来创建，右键可以粘贴整格。点中字段时的属性菜单由子类先加。
     /// </summary>
     public abstract class SerializedListCellView : TableCellView
     {
         static readonly GUIContent DropHoleContent = new GUIContent("+", "再次点击已选中的虚格，按默认项创建。也可以把类型匹配的资产拖到这里");
 
-        protected SerializedListCellView(SerializedListTableModel model, SerializedTableClipboard clipboard)
+        protected SerializedListCellView(ISerializedTableViewModel model, SerializedTableClipboard clipboard)
         {
             Model = model;
             Clipboard = clipboard;
         }
 
-        protected SerializedListTableModel Model { get; private set; }
+        protected ISerializedTableViewModel Model { get; private set; }
 
         protected SerializedTableClipboard Clipboard { get; private set; }
 
@@ -68,7 +68,7 @@ namespace Framework.Editor
                 int column = context.Column;
                 TableEditSession session = context.Session;
                 TableSelection selection = context.Selection;
-                SerializedListTableModel model = Model;
+                ISerializedTableViewModel model = Model;
                 if (session != null)
                 {
                     session.Commit("放置到格子", () =>

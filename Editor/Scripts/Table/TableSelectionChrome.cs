@@ -81,7 +81,7 @@ namespace Framework.Editor
             int columnStart,
             int columnEnd)
         {
-            if (selection == null || metrics == null || selection.Count <= 0)
+            if (selection == null || metrics == null || !selection.HasSelection)
                 return;
             if (UnityEngine.Event.current.type != UnityEngine.EventType.Repaint)
                 return;
@@ -94,7 +94,7 @@ namespace Framework.Editor
                 return;
 
             Color color = SelectionColor();
-            if (selection.IsRectangular())
+            if (selection.IsRectangular() && !selection.HasUnboundedMarks)
             {
                 DrawSolidBorder(BoundsRect(metrics, origin, rowMin, columnMin, rowMax, columnMax), color);
                 return;

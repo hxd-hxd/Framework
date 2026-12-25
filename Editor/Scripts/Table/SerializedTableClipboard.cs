@@ -623,6 +623,7 @@ namespace Framework.Editor
     /// <summary>
     /// 序列化格子的复制粘贴。快照是静态的，检视面板和独立窗口可以互贴；
     /// 同时写入 Unity 剪贴板，才能和字段右键的 Copy / Paste 互通。
+    /// 虚格可以粘贴整格：先按模型创建这一格，再写入剪贴板内容。
     /// </summary>
     public sealed class SerializedTableClipboard : ITableClipboard, ITableCellTransfer
     {
@@ -632,12 +633,15 @@ namespace Framework.Editor
         static string _clipboardBuffer;
 
         readonly ISerializedCellSource _model;
+        readonly ITableModel _table;
         readonly TableSelection _selection;
         string _editedRelativePath;
+        bool _detailFieldActive;
 
         public SerializedTableClipboard(ISerializedCellSource model, TableSelection selection)
         {
             _model = model;
+            _table = model as ITableModel;
             _selection = selection;
         }
 
@@ -646,32 +650,42 @@ namespace Framework.Editor
             get { return _editedRelativePath; }
         }
 
+        /// <summary>详情栏字段正在接受键盘时，Ctrl+C / Ctrl+V 交给该属性，不复制整格。</summary>
+        public bool DetailFieldActive
+        {
+            get { return _detailFieldActive; }
+        }
+
         public void RememberEdited(SerializedProperty root, SerializedProperty property)
         {
             _editedRelativePath = root != null ? RelativePath(root, property) : null;
+            _detailFieldActive = false;
         }
 
         public void RememberEditedPath(string relativePath)
         {
             _editedRelativePath = relativePath;
+            _detailFieldActive = false;
+        }
+
+        public void RememberDetailEdited(SerializedProperty root, SerializedProperty property)
+        {
+            _editedRelativePath = root != null ? RelativePath(root, property) : null;
+            _detailFieldActive = !string.IsNullOrEmpty(_editedRelativePath);
+        }
+
+        public void ClearDetailField()
+        {
+            _detailFieldActive = false;
         }
 
         public bool CanCopy(int row, int column)
         {
-            if (!string.IsNullOrEmpty(_editedRelativePath))
-            {
-                SerializedProperty edited = FindRelative(_model.GetCell(row, column), _editedRelativePath);
-                if (edited != null)
-                    return true;
-            }
-
-            return _model.HasCell(row, column);
+            return _model != null && _model.HasCell(row, column);
         }
 
         public void Copy(int row, int column)
         {
-            if (!string.IsNullOrEmpty(_editedRelativePath) && CopyRelative(row, column, _editedRelativePath))
-                return;
             CopyCell(row, column);
         }
 
@@ -769,7 +783,7 @@ namespace Framework.Editor
 
         public void PasteCell(int row, int column)
         {
-            if (!_model.HasCell(row, column))
+            if (!EnsureCell(row, column))
                 return;
 
             if (_selection != null)
@@ -820,7 +834,7 @@ namespace Framework.Editor
             else
                 menu.AddDisabledItem(new GUIContent("复制格子 %c"));
 
-            if (exists && CanPasteCell())
+            if (CanPasteCellTo(row, column, exists))
             {
                 menu.AddItem(new GUIContent("粘贴格子 %v"), false, () =>
                 {
@@ -872,8 +886,18 @@ namespace Framework.Editor
         bool TryDescribePaste(int row, int column, out bool cell)
         {
             cell = false;
-            if (!_model.HasCell(row, column))
+            if (_model == null)
                 return false;
+
+            if (!_model.HasCell(row, column))
+            {
+                if (!CanCreateCell())
+                    return false;
+                if (!CanPasteCell())
+                    return false;
+                cell = true;
+                return true;
+            }
 
             if (ClipboardUntouched)
             {
@@ -883,7 +907,7 @@ namespace Framework.Editor
                 return true;
             }
 
-            if (!string.IsNullOrEmpty(_editedRelativePath))
+            if (_detailFieldActive && !string.IsNullOrEmpty(_editedRelativePath))
             {
                 SerializedProperty edited = FindRelative(_model.GetCell(row, column), _editedRelativePath);
                 if (edited != null && UnityPropertyClipboard.CanPaste(edited))
@@ -897,6 +921,33 @@ namespace Framework.Editor
             }
 
             return false;
+        }
+
+        bool CanPasteCellTo(int row, int column, bool exists)
+        {
+            if (!CanPasteCell())
+                return false;
+            if (exists || (_model != null && _model.HasCell(row, column)))
+                return true;
+            return CanCreateCell();
+        }
+
+        bool CanCreateCell()
+        {
+            return _table != null && _table.CanCreateCell;
+        }
+
+        bool EnsureCell(int row, int column)
+        {
+            if (_model == null)
+                return false;
+            if (_model.HasCell(row, column))
+                return true;
+            if (!CanCreateCell())
+                return false;
+
+            _table.CreateCell(row, column);
+            return _model.HasCell(row, column);
         }
 
         static void StoreClipboard(SerializedProperty property, TableClipboardKind kind, string relativePath)

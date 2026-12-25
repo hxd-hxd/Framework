@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
@@ -10,7 +11,7 @@ namespace Framework.Editor
     /// 列号行固定在上方，只跟横向滚动；行号列固定在左侧，只跟纵向滚动。
     /// 数据范围之外仍画出虚格，铺满滚动区域，并至少多留一行、一列。滚到下边缘或右边缘时再追加约一屏。
     /// 回到起点，或往回滚超过一条后，视口用不到的虚格收掉，只留看得到的再加一条缓冲。横轴和纵轴同一套规则。
-    /// 虚格可以选中。第一次点击只选中；再次点击已选中的焦点虚格才创建。复制、粘贴、清空和 Delete 要等 HasCell 变成 true。
+    /// 虚格可以选中。第一次点击只选中；再次点击已选中的焦点虚格才创建。复制、清空和删除只作用于已有实格。粘贴整格时，虚格会先创建再写入。
     /// 连续选中的格子只在最外围画包围框。矩形选区可以从边框拖走：默认移动，按住 Ctrl 复制；目标已有数据时先确认再替换。
     /// 每个表格默认带详情栏。不需要时把 <see cref="Detail"/> 设为 null。
     /// 视图宽度达到 760 时详情在右侧，否则在下方。展开且在右侧时，可拖拽分隔线改变详情宽度。
@@ -47,6 +48,8 @@ namespace Framework.Editor
         bool _editReady;
         int _contentGeneration;
         Rect _bodyArea;
+        readonly List<int> _selectedRows = new List<int>();
+        readonly List<int> _selectedColumns = new List<int>();
 
         const float DetailSideBySideWidth = 760f;
         public const float DetailDefaultWidth = 200f;
@@ -93,6 +96,7 @@ namespace Framework.Editor
         public TableCellView Cell { get; set; }
         public TableRowHeader RowHeader { get; set; }
         public TableColumnHeader ColumnHeader { get; set; }
+        public TableCornerHeader CornerHeader { get; set; }
         public TableToolHeader RowTool { get; set; }
         public TableToolHeader ColumnTool { get; set; }
         public TableToolbar Toolbar { get; set; }
@@ -201,6 +205,8 @@ namespace Framework.Editor
                 ColumnHeader = new TableColumnHeader();
             if (RowHeader == null)
                 RowHeader = new TableRowHeader();
+            if (CornerHeader == null)
+                CornerHeader = new TableCornerHeader();
             if (ColumnTool == null)
                 ColumnTool = new TableToolHeader(TableAxis.Column);
             if (RowTool == null)
@@ -221,6 +227,7 @@ namespace Framework.Editor
             Metrics.EnsureColumns(Model.ColumnCount);
             Metrics.EnsureRows(Model.RowCount);
             RefreshHoleOnlyRows();
+            Metrics.SetRowHeaderWidth(RowHeader.PreferredWidth(Model, _viewRowCount));
             BindContext(viewWidth);
             DrawArranged(viewWidth, expand);
         }
@@ -260,9 +267,7 @@ namespace Framework.Editor
 
         public void ClearFocusedCell()
         {
-            if (Selection == null)
-                return;
-            ClearCell(Selection.FocusRow, Selection.FocusColumn, "清空格子", false);
+            ClearSelectedCells("清空格子", false);
         }
 
         public void InsertRow(int index, string undoName, bool defer)
@@ -397,6 +402,38 @@ namespace Framework.Editor
                     return;
                 Model.DeleteCell(row, column);
             });
+        }
+
+        /// <summary>清空当前选中的全部实格。虚格跳过。</summary>
+        public void ClearSelectedCells(string undoName, bool defer)
+        {
+            Mutate(undoName, defer, ClearSelectedCellsNow);
+        }
+
+        /// <summary>删除当前选中的全部实格。虚格跳过。列表格子从右往左删，避免列号被挤乱。</summary>
+        public void DeleteSelectedCells(string undoName, bool defer)
+        {
+            Mutate(undoName, defer, DeleteSelectedCellsNow);
+        }
+
+        void ClearSelectedCellsNow()
+        {
+            if (Model == null || Selection == null || !Model.CanClearCell)
+                return;
+
+            Selection.CollectExistingSelected(Model, _selectedRows, _selectedColumns, 0);
+            for (int i = 0; i < _selectedRows.Count; i++)
+                Model.ClearCell(_selectedRows[i], _selectedColumns[i]);
+        }
+
+        void DeleteSelectedCellsNow()
+        {
+            if (Model == null || Selection == null || !Model.CanDeleteCell)
+                return;
+
+            Selection.CollectExistingSelected(Model, _selectedRows, _selectedColumns, 0);
+            for (int i = _selectedRows.Count - 1; i >= 0; i--)
+                Model.DeleteCell(_selectedRows[i], _selectedColumns[i]);
         }
 
         bool PointerOverSelectionBorder(Vector2 mouse)
@@ -571,6 +608,7 @@ namespace Framework.Editor
             _context.Session = Session;
             _context.Repaint = Repaint;
             _context.ViewWidth = viewWidth;
+            _context.ViewRowCount = _viewRowCount;
             if (UnityEngine.Event.current.type == UnityEngine.EventType.Layout || !_editReady)
             {
                 _editRow = Selection != null ? Selection.FocusRow : -1;
@@ -814,8 +852,8 @@ namespace Framework.Editor
             Rect headerBand = GUILayoutUtility.GetRect(0f, 100000f, TableMetrics.FrozenHeight, TableMetrics.FrozenHeight, GUILayout.ExpandWidth(true));
             EditorGUILayout.BeginHorizontal(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(expand));
             Rect rowSlot = expand
-                ? GUILayoutUtility.GetRect(TableMetrics.FrozenWidth, TableMetrics.FrozenWidth, 60f, 100000f, GUILayout.ExpandHeight(true))
-                : GUILayoutUtility.GetRect(TableMetrics.FrozenWidth, scrollHeight, GUILayout.Width(TableMetrics.FrozenWidth), GUILayout.Height(scrollHeight));
+                ? GUILayoutUtility.GetRect(Metrics.FrozenWidth, Metrics.FrozenWidth, 60f, 100000f, GUILayout.ExpandHeight(true))
+                : GUILayoutUtility.GetRect(Metrics.FrozenWidth, scrollHeight, GUILayout.Width(Metrics.FrozenWidth), GUILayout.Height(scrollHeight));
 
             if (expand)
             {
@@ -1089,6 +1127,13 @@ namespace Framework.Editor
                 Selection.PressCell(rect, row, column, blocked, onField);
 
             UnityEngine.Event current = UnityEngine.Event.current;
+            if (current.type == UnityEngine.EventType.MouseDown && rect.Contains(current.mousePosition))
+            {
+                SerializedTableClipboard serialClipboard = Clipboard as SerializedTableClipboard;
+                if (serialClipboard != null)
+                    serialClipboard.ClearDetailField();
+            }
+
             if (current.type == UnityEngine.EventType.MouseDown && current.button == 1 && rect.Contains(current.mousePosition))
             {
                 ShowCellMenu(row, column);
@@ -1135,7 +1180,7 @@ namespace Framework.Editor
             float rowNameX = rowSlot.x + rowToolWidth;
             float rowNameWidth = columnView.x > rowNameX
                 ? columnView.x - rowNameX
-                : TableMetrics.GridLine + TableMetrics.RowHeaderWidth + TableMetrics.GridLine;
+                : TableMetrics.GridLine + Metrics.CurrentRowHeaderWidth + TableMetrics.GridLine;
             Rect rowToolView = new Rect(rowSlot.x, scrollSlot.y, rowToolWidth, clientHeight);
             Rect rowView = new Rect(rowNameX, scrollSlot.y, rowNameWidth, clientHeight);
             Rect toolCorner = new Rect(rowSlot.x, headerBand.y, rowToolWidth, toolBand);
@@ -1218,7 +1263,24 @@ namespace Framework.Editor
             EditorGUI.DrawRect(toolCorner, TableChrome.HeaderColor());
             EditorGUI.DrawRect(columnHead, TableChrome.HeaderColor());
             EditorGUI.DrawRect(rowHead, TableChrome.HeaderColor());
-            EditorGUI.DrawRect(nameCorner, TableChrome.HeaderColor());
+
+            Rect inner = new Rect(
+                nameCorner.x + TableMetrics.GridLine,
+                nameCorner.y + TableMetrics.GridLine,
+                Mathf.Max(0f, nameCorner.width - TableMetrics.GridLine * 2f),
+                Mathf.Max(0f, nameCorner.height - TableMetrics.GridLine * 2f));
+            _context.Row = -1;
+            _context.Column = -1;
+            _context.Rect = inner.width > 1f && inner.height > 1f ? inner : nameCorner;
+            if (CornerHeader != null)
+            {
+                bool blocked = CornerHeader.BlocksSelection(_context);
+                if (Selection != null)
+                    Selection.PressAll(nameCorner, blocked);
+                CornerHeader.OnGUI(_context);
+            }
+            else
+                EditorGUI.DrawRect(nameCorner, TableChrome.HeaderColor());
 
             EditorGUI.DrawRect(new Rect(nameCorner.x, nameCorner.y, nameCorner.width, TableMetrics.GridLine), TableChrome.GridLineColor());
             EditorGUI.DrawRect(new Rect(nameCorner.x, nameCorner.yMax - TableMetrics.GridLine, nameCorner.width, TableMetrics.GridLine), TableChrome.GridLineColor());
@@ -1413,7 +1475,7 @@ namespace Framework.Editor
             {
                 float rowHeight = Metrics.RowHeight(r);
                 PaintVerticalGridLine(new Rect(0f, y, TableMetrics.GridLine, rowHeight), -1, false);
-                Rect rect = new Rect(TableMetrics.GridLine, y, TableMetrics.RowHeaderWidth, rowHeight);
+                Rect rect = new Rect(TableMetrics.GridLine, y, Metrics.CurrentRowHeaderWidth, rowHeight);
                 if (_storeFrozenRects)
                     Pointer.SetRowHeaderRect(r, ToFrozenSpace(Pointer.RowHeaderView, rect));
 
@@ -1598,6 +1660,13 @@ namespace Framework.Editor
             bool canCreate = Model.CanCreateCell;
             bool canClear = Model.CanClearCell;
             bool canDelete = Model.CanDeleteCell;
+            int selectedCount = Selection != null ? Selection.CountExistingSelected(Model, 0) : 0;
+            bool multi = selectedCount > 1;
+            GUIContent clearContent = new GUIContent(multi ? "清空选中格" : "清空此格");
+            GUIContent deleteContent = new GUIContent(multi ? "删除选中格" : "删除此格");
+            string clearUndo = multi ? "清空选中格" : "清空格子";
+            string deleteUndo = multi ? "删除选中格" : "删除格子";
+
             if (exists)
             {
                 if (!canClear && !canDelete)
@@ -1605,9 +1674,9 @@ namespace Framework.Editor
                 if (any)
                     menu.AddSeparator("");
                 if (canClear)
-                    menu.AddItem(new GUIContent("清空此格"), false, () => ClearCell(row, column, "清空格子", true));
+                    menu.AddItem(clearContent, false, () => ClearSelectedCells(clearUndo, true));
                 if (canDelete)
-                    menu.AddItem(new GUIContent("删除此格"), false, () => DeleteCell(row, column, "删除格子", true));
+                    menu.AddItem(deleteContent, false, () => DeleteSelectedCells(deleteUndo, true));
                 return true;
             }
 
@@ -1618,9 +1687,21 @@ namespace Framework.Editor
             if (canCreate)
                 menu.AddItem(new GUIContent("创建此格"), false, () => CreateCell(row, column, "创建格子", true));
             if (canClear)
-                menu.AddDisabledItem(new GUIContent("清空此格"));
+            {
+                if (selectedCount > 0)
+                    menu.AddItem(clearContent, false, () => ClearSelectedCells(clearUndo, true));
+                else
+                    menu.AddDisabledItem(clearContent);
+            }
+
             if (canDelete)
-                menu.AddDisabledItem(new GUIContent("删除此格"));
+            {
+                if (selectedCount > 0)
+                    menu.AddItem(deleteContent, false, () => DeleteSelectedCells(deleteUndo, true));
+                else
+                    menu.AddDisabledItem(deleteContent);
+            }
+
             return true;
         }
 
@@ -1813,9 +1894,25 @@ namespace Framework.Editor
                 (current.type == UnityEngine.EventType.ValidateCommand || current.type == UnityEngine.EventType.ExecuteCommand) &&
                 (current.commandName == "Copy" || current.commandName == "Paste"))
             {
-                // 焦点在字段上时留给 Unity 自己的复制粘贴。没有焦点时吃掉命令，避免检视面板把整份资产复制走。
-                if (GUIUtility.keyboardControl == 0)
+                // 详情栏字段有焦点时留给 Unity 自己的复制粘贴。格子上的字段仍走整格复制粘贴，并吃掉命令，避免字段把刚复制的整格覆盖掉。
+                if (!DetailFieldHasKeyboard())
                     current.Use();
+                return;
+            }
+
+            if ((current.type == UnityEngine.EventType.ValidateCommand || current.type == UnityEngine.EventType.ExecuteCommand) &&
+                current.commandName == "SelectAll")
+            {
+                if (GUIUtility.keyboardControl != 0)
+                    return;
+                if (current.type == UnityEngine.EventType.ExecuteCommand && Selection != null)
+                {
+                    Selection.SelectAll();
+                    if (Repaint != null)
+                        Repaint();
+                }
+
+                current.Use();
                 return;
             }
 
@@ -1836,14 +1933,24 @@ namespace Framework.Editor
 
             if ((current.control || current.command) && !current.alt && !current.shift)
             {
-                // 字段有焦点时，Ctrl+C、Ctrl+V 由 Unity 的属性控件处理，才能和检视面板互通。
-                if (GUIUtility.keyboardControl != 0)
+                // 详情栏字段有焦点时，Ctrl+C、Ctrl+V、Ctrl+A 由 Unity 的属性控件处理。格子里的字段不拦截整格复制粘贴。
+                if (DetailFieldHasKeyboard())
                     return;
+
+                if (current.keyCode == KeyCode.A && Selection != null && GUIUtility.keyboardControl == 0)
+                {
+                    Selection.SelectAll();
+                    current.Use();
+                    if (Repaint != null)
+                        Repaint();
+                    return;
+                }
 
                 int row = Selection.FocusRow;
                 int column = Selection.FocusColumn;
                 if (current.keyCode == KeyCode.C && Clipboard != null && Clipboard.CanCopy(row, column))
                 {
+                    ReleaseFieldFocus();
                     Clipboard.Copy(row, column);
                     current.Use();
                     return;
@@ -1853,6 +1960,7 @@ namespace Framework.Editor
                 if (current.keyCode == KeyCode.V && Clipboard != null && row >= 0 && column >= 0 &&
                     Clipboard.CanPaste(row, column, out undoName))
                 {
+                    ReleaseFieldFocus();
                     current.Use();
                     Session.Commit(undoName, () => Clipboard.Paste(row, column));
                     return;
@@ -1874,15 +1982,39 @@ namespace Framework.Editor
             if (current.alt || current.control || current.command || current.shift)
                 return;
 
-            if ((current.keyCode == KeyCode.Delete || current.keyCode == KeyCode.Backspace) &&
-                Model.CanClearCell &&
-                Model.HasCell(Selection.FocusRow, Selection.FocusColumn))
+            // 退格清空选中实格，Delete 删除选中实格。格子里的输入框有焦点时不会走到这里。
+            if (current.keyCode == KeyCode.Backspace && Model.CanClearCell)
             {
-                int row = Selection.FocusRow;
-                int column = Selection.FocusColumn;
+                int count = Selection.CountExistingSelected(Model, 0);
+                if (count <= 0)
+                    return;
                 current.Use();
-                ClearCell(row, column, "清空格子", false);
+                ClearSelectedCells(count > 1 ? "清空选中格" : "清空格子", false);
+                return;
             }
+
+            if (current.keyCode == KeyCode.Delete && Model.CanDeleteCell)
+            {
+                int count = Selection.CountExistingSelected(Model, 0);
+                if (count <= 0)
+                    return;
+                current.Use();
+                DeleteSelectedCells(count > 1 ? "删除选中格" : "删除格子", false);
+            }
+        }
+
+        bool DetailFieldHasKeyboard()
+        {
+            if (GUIUtility.keyboardControl == 0)
+                return false;
+            SerializedTableClipboard clipboard = Clipboard as SerializedTableClipboard;
+            return clipboard != null && clipboard.DetailFieldActive;
+        }
+
+        static void ReleaseFieldFocus()
+        {
+            GUIUtility.keyboardControl = 0;
+            EditorGUIUtility.editingTextField = false;
         }
 
         void RevealSelection()
@@ -2025,9 +2157,9 @@ namespace Framework.Editor
             return Mathf.Clamp(_detailWidth, DetailMinWidth, max);
         }
 
-        static float DetailMaxWidth(float viewWidth)
+        float DetailMaxWidth(float viewWidth)
         {
-            return viewWidth - TableMetrics.FrozenWidth - DetailTableReserve;
+            return viewWidth - Metrics.FrozenWidth - DetailTableReserve;
         }
 
         void DrawDetailSplitter(float viewWidth)

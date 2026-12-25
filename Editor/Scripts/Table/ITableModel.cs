@@ -45,14 +45,6 @@ namespace Framework.Editor
         void DeleteCell(int row, int column);
     }
 
-    /// <summary>
-    /// 稀疏表。实现它的模型里，CreateCell 只创建传入的那一个坐标，不会把前缀下标变成实格。
-    /// 列表模型不要实现这个接口。这里只预留接口，不提供字典存储。
-    /// </summary>
-    public interface ISparseTableModel : ITableModel
-    {
-    }
-
     /// <summary>锯齿列表可以补齐较短的行。外壳只在实现了这个接口时显示对应菜单。</summary>
     public interface ITablePadRows
     {
@@ -70,8 +62,8 @@ namespace Framework.Editor
     }
 
     /// <summary>
-    /// 可选的复制粘贴。外壳只在没有键盘焦点时把 Copy / Paste 交过来。
-    /// 焦点在字段上时不拦截，方便和检视面板互通。
+    /// 可选的复制粘贴。格子上的 Ctrl+C / Ctrl+V 复制粘贴整格，虚格也可以粘贴整格。
+    /// 详情栏字段有键盘焦点时不拦截，方便只复制粘贴该属性，并和检视面板互通。
     /// </summary>
     public interface ITableClipboard
     {

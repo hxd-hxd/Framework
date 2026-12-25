@@ -9,10 +9,12 @@ namespace Framework.Editor
     /// 行高：专属设置优先。未强制默认行高时，内容行高可作下限或直接采用；强制后默认行高排在单元格前面。
     /// 只有虚单元格的行没有专属行高时，默认设置行高排在单元格内容行高前面。
     /// 列宽：专属设置，否则设置默认值，否则代码固定值。
+    /// 行头列宽由行头申报，不小于最小宽度。左侧冻结区宽度跟着行头列宽走。
     /// </summary>
     public sealed class TableMetrics
     {
         public const float GridLine = 2f;
+        /// <summary>行头列的最小宽度。实际宽度由行头按标题和附属内容申报，不会小于这个值。</summary>
         public const float RowHeaderWidth = 72f;
         public const float MinColumnWidth = 120f;
         public const float MaxColumnWidth = 560f;
@@ -23,8 +25,9 @@ namespace Framework.Editor
         public const float ColHeaderHeight = 22f;
         public const float ToolSize = 22f;
         public const float ToolButtonSize = 14f;
-        public const float FrozenWidth = GridLine + ToolSize + GridLine + RowHeaderWidth + GridLine;
         public const float FrozenHeight = GridLine + ToolSize + GridLine + ColHeaderHeight + GridLine;
+
+        float _rowHeaderWidth = RowHeaderWidth;
 
         bool _hasSettingsDefault;
         float _settingsRowHeight;
@@ -39,6 +42,26 @@ namespace Framework.Editor
         bool[] _rowHasRealCell;
         bool[] _columnExclusive;
         float[] _columnWidths;
+
+        /// <summary>当前行头列宽度。未申报前用最小宽度。</summary>
+        public float CurrentRowHeaderWidth
+        {
+            get { return _rowHeaderWidth; }
+        }
+
+        /// <summary>左侧冻结区宽度，含工具头、行头和两侧网格线。</summary>
+        public float FrozenWidth
+        {
+            get { return GridLine + ToolSize + GridLine + _rowHeaderWidth + GridLine; }
+        }
+
+        /// <summary>采用行头申报的宽度。小于最小宽度时仍用最小宽度。</summary>
+        public void SetRowHeaderWidth(float width)
+        {
+            if (width < RowHeaderWidth)
+                width = RowHeaderWidth;
+            _rowHeaderWidth = width;
+        }
 
         /// <summary>没有专属列宽时使用的宽度。有设置默认值用设置，否则用代码固定值。</summary>
         public float DefaultColumnWidth

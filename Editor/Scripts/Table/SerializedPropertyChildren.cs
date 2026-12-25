@@ -35,10 +35,19 @@ namespace Framework.Editor
 
         public static List<SerializedProperty> CopyDirectChildren(SerializedProperty parent, bool visibleOnly)
         {
-            List<SerializedProperty> children = new List<SerializedProperty>(8);
             if (parent == null)
-                return children;
+                return new List<SerializedProperty>(8);
 
+            List<SerializedProperty> children = CollectDirectChildren(parent, visibleOnly);
+            // 字典格子在 HideInInspector 的 _entries 下面。NextVisible 看不到这些子字段，但字段本身是要画的。
+            if (visibleOnly && children.Count == 0 && parent.hasChildren)
+                children = CollectDirectChildren(parent, false);
+            return children;
+        }
+
+        static List<SerializedProperty> CollectDirectChildren(SerializedProperty parent, bool visibleOnly)
+        {
+            List<SerializedProperty> children = new List<SerializedProperty>(8);
             SerializedProperty iterator = parent.Copy();
             int depth = parent.depth;
             bool enterChildren = true;

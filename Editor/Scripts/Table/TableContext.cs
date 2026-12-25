@@ -22,6 +22,9 @@ namespace Framework.Editor
         public bool Exists;
         public float ViewWidth;
 
+        /// <summary>本帧画出的行数，含虚行。行头按其中最大行号申报宽度。</summary>
+        public int ViewRowCount;
+
         /// <summary>格子显示缓存的代数。内容写回或撤销后加一，只读格才重新取值。</summary>
         public int ContentGeneration;
 

@@ -11,7 +11,7 @@ namespace Framework.Editor
     {
         static readonly GUIContent Content = new GUIContent("默认项内容", "新建的空格子会填入这里的内容。配置项以后新增的字段也会一起带上");
 
-        public void Draw(SerializedListTableModel model)
+        public void Draw(ISerializedTableViewModel model)
         {
             if (model == null)
                 return;

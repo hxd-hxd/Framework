@@ -6,7 +6,7 @@ namespace Framework.Editor
     /// <summary>列头显示「列 N」和选中底色。数据列在右侧放删除。选中程度：无、部分、整列。</summary>
     public class TableColumnHeader
     {
-        static readonly GUIContent Tooltip = new GUIContent(string.Empty, "选中整列。按住拖动可连续选中，按住 Ctrl 追加");
+        static readonly GUIContent Tooltip = new GUIContent(string.Empty, "选中整列。按住拖动可连续选中，按住 Shift 扩选，按住 Ctrl 追加");
         static readonly GUIContent DeleteContent = new GUIContent("×", "删除此列");
         GUIStyle _style;
 

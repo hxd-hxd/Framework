@@ -38,7 +38,7 @@ namespace Framework.Editor
 
         public static void Open(TableAssetBase asset)
         {
-            if (asset != null && asset.CellType == null)
+            if (!CanOpenDefault(asset))
                 asset = null;
             OpenWindow<TableAssetEditorWindow>(asset);
         }
@@ -53,7 +53,7 @@ namespace Framework.Editor
         static bool OnOpenAsset(int instanceID, int line)
         {
             TableAssetBase asset = EditorUtility.InstanceIDToObject(instanceID) as TableAssetBase;
-            if (asset == null || asset.CellType == null)
+            if (!CanOpenDefault(asset))
                 return false;
             Open(asset);
             return true;
@@ -61,8 +61,12 @@ namespace Framework.Editor
 
         protected override bool CanBindAsset(UnityEngine.Object asset)
         {
-            TableAssetBase table = asset as TableAssetBase;
-            return table != null && table.CellType != null;
+            return CanOpenDefault(asset as TableAssetBase);
+        }
+
+        static bool CanOpenDefault(TableAssetBase asset)
+        {
+            return asset != null && asset.CellType != null && asset.UsesDefaultTableEditor;
         }
 
         protected override void OnAssetBound()
@@ -89,6 +93,7 @@ namespace Framework.Editor
             if (table == null || serializedObject == null)
                 return;
 
+            TableSubAssetUtility.DrawInspector(table, serializedObject);
             EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
             _view.Draw(table, serializedObject, position.width, true, Repaint);
             if (ApplyWindowProperties())

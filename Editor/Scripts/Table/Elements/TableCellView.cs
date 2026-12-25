@@ -53,7 +53,7 @@ namespace Framework.Editor
         {
         }
 
-        /// <summary>指针落在字段上时，选区让给 Unity，Ctrl+C / Ctrl+V 也不拦截。</summary>
+        /// <summary>指针落在字段上时，选区让给 Unity。Ctrl+C / Ctrl+V 仍复制粘贴整格。</summary>
         public virtual bool PointerOnField(TableContext context)
         {
             return false;

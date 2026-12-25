@@ -12,6 +12,21 @@ namespace Framework.Table
         [SerializeField]
         internal TableSettingsAsset _settingsAsset;
 
+        public abstract int rowCount { get; }
+
+        public abstract int columnCount { get; }
+
+        public abstract int minRow { get; }
+
+        public abstract int maxRow { get; }
+
+        public abstract int minColumn { get; }
+
+        public abstract int maxColumn { get; }
+
+        /// <summary>格子值类型。非泛型表没有具体值类型。</summary>
+        public virtual Type CellType => null;
+
         /// <summary>设置资产</summary>
         public virtual TableSettingsAsset settingsAsset { get => _settingsAsset; set => _settingsAsset = value; }
 
@@ -34,24 +49,6 @@ namespace Framework.Table
 
             return type;
         }
-
-        public abstract int rowCount { get; }
-
-        public abstract int columnCount { get; }
-
-        public abstract int minRow { get; }
-
-        public abstract int maxRow { get; }
-
-        public abstract int minColumn { get; }
-
-        public abstract int maxColumn { get; }
-
-        /// <summary>格子值类型。非泛型表没有具体值类型。</summary>
-        public virtual Type CellType => null;
-
-        /// <summary>为 false 时，通用表格窗口不打开此表，留给专用编辑器。</summary>
-        public virtual bool UsesDefaultTableEditor => true;
 
         public abstract void CollectRowKeys(List<int> keys);
 

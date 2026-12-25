@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Framework.Table;
 using UnityEditor;
 using UnityEditor.Callbacks;
@@ -6,10 +7,12 @@ using UnityEngine;
 
 namespace Framework.Editor
 {
-    /// <summary>默认表格的独立编辑窗口。打开任何带格子类型的表格资产。每张资产各用一扇窗口。</summary>
+    /// <summary>默认表格的独立编辑窗口。打开带格子类型、且未被专用窗口认领的表格资产。每张资产各用一扇窗口。</summary>
     public class TableAssetEditorWindow : TableAssetEditorWindowBase
     {
         const string MenuPath = "Tools/Framework/表格";
+
+        static Type[] s_dedicatedAssetTypes;
 
         TableAssetEditorView _view;
 
@@ -66,7 +69,51 @@ namespace Framework.Editor
 
         static bool CanOpenDefault(TableAssetBase asset)
         {
-            return asset != null && asset.CellType != null && asset.UsesDefaultTableEditor;
+            return asset != null && asset.CellType != null && !HasDedicatedEditorWindow(asset.GetType());
+        }
+
+        static bool HasDedicatedEditorWindow(Type assetType)
+        {
+            Type[] dedicatedTypes = DedicatedAssetTypes;
+            for (int i = 0; i < dedicatedTypes.Length; i++)
+            {
+                if (dedicatedTypes[i].IsAssignableFrom(assetType))
+                    return true;
+            }
+
+            return false;
+        }
+
+        static Type[] DedicatedAssetTypes
+        {
+            get
+            {
+                if (s_dedicatedAssetTypes != null)
+                    return s_dedicatedAssetTypes;
+
+                TypeCache.TypeCollection windowTypes = TypeCache.GetTypesWithAttribute<DedicatedTableEditorWindowAttribute>();
+                var claimed = new List<Type>(windowTypes.Count);
+                for (int i = 0; i < windowTypes.Count; i++)
+                {
+                    Type windowType = windowTypes[i];
+                    if (windowType == null || windowType.IsAbstract)
+                        continue;
+                    if (!typeof(TableAssetEditorWindowBase).IsAssignableFrom(windowType))
+                        continue;
+
+                    object[] attributes = windowType.GetCustomAttributes(typeof(DedicatedTableEditorWindowAttribute), false);
+                    for (int j = 0; j < attributes.Length; j++)
+                    {
+                        DedicatedTableEditorWindowAttribute attribute = attributes[j] as DedicatedTableEditorWindowAttribute;
+                        Type claimedType = attribute != null ? attribute.AssetType : null;
+                        if (claimedType != null && typeof(TableAssetBase).IsAssignableFrom(claimedType))
+                            claimed.Add(claimedType);
+                    }
+                }
+
+                s_dedicatedAssetTypes = claimed.ToArray();
+                return s_dedicatedAssetTypes;
+            }
         }
 
         protected override void OnAssetBound()

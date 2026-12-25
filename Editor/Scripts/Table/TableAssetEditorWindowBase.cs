@@ -7,12 +7,15 @@ namespace Framework.Editor
 {
     /// <summary>
     /// 按资产实例打开独立编辑窗口。同一资产再次打开时聚焦已有窗口。
+    /// 默认每张表一扇独立浮窗；打开标签归类后，新窗口会加成已有表格窗口的标签。
     /// 子类默认获得此行为；需要自己的窗口时可重写打开、查找和绘制。
+    /// 专用窗口应标记 <see cref="DedicatedTableEditorWindowAttribute"/>，通用窗口不会打开已被认领的表。
     /// </summary>
     public abstract class TableAssetEditorWindowBase : EditorWindow
     {
         [SerializeField] UnityEngine.Object _asset;
         [SerializeField] bool _hasAppliedDefaultSize;
+        [SerializeField] bool _openedAsTab;
 
         SerializedObject _serializedObject;
 
@@ -104,10 +107,52 @@ namespace Framework.Editor
                 return existing;
             }
 
+            if (TableAssetEditorWindowOpenSettings.OpenAsTabs)
+                return OpenWindowAsTab<TWindow>(asset);
+
+            return OpenWindowFloating<TWindow>(asset);
+        }
+
+        /// <summary>独立浮窗方案。每张表各自打开一扇窗口。</summary>
+        static TWindow OpenWindowFloating<TWindow>(UnityEngine.Object asset)
+            where TWindow : TableAssetEditorWindowBase
+        {
             TWindow window = CreateInstance<TWindow>();
             window.minSize = window.MinWindowSize;
             window.BindAsset(asset);
             window.Show();
+            window.Focus();
+            return window;
+        }
+
+        /// <summary>标签归类方案。已有表格窗口时，新窗口加成同一组标签。</summary>
+        static TWindow OpenWindowAsTab<TWindow>(UnityEngine.Object asset)
+            where TWindow : TableAssetEditorWindowBase
+        {
+            TableAssetEditorWindowBase host = TableAssetEditorWindowOpenSettings.FindTabHostWindow();
+            if (host == null)
+                return OpenWindowFloating<TWindow>(asset);
+
+            TWindow window = CreateInstance<TWindow>();
+            window.minSize = window.MinWindowSize;
+            window.BindAsset(asset);
+            if (TableAssetEditorWindowOpenSettings.TryDockAsTab(host, window))
+            {
+                window._openedAsTab = true;
+                window.Focus();
+                return window;
+            }
+
+            DestroyImmediate(window);
+
+            Type[] dockNextTo = TableAssetEditorWindowOpenSettings.CollectOpenTableWindowTypes();
+            if (dockNextTo.Length == 0)
+                return OpenWindowFloating<TWindow>(asset);
+
+            window = CreateWindow<TWindow>(dockNextTo);
+            window.minSize = window.MinWindowSize;
+            window.BindAsset(asset);
+            window._openedAsTab = true;
             window.Focus();
             return window;
         }
@@ -167,6 +212,7 @@ namespace Framework.Editor
             wantsMouseMove = true;
             EditorGUILayout.Space(6f);
             DrawAssetField();
+            TableAssetEditorWindowOpenSettings.DrawToggle();
 
             if (_asset == null || !CanBindAsset(_asset))
             {
@@ -233,7 +279,7 @@ namespace Framework.Editor
 
         void ApplyDefaultSize()
         {
-            if (this == null)
+            if (this == null || _openedAsTab)
                 return;
             Rect pos = position;
             pos.width = Mathf.Max(pos.width, DefaultWindowSize.x);

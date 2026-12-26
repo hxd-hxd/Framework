@@ -28,10 +28,13 @@ namespace Framework.Table
         private bool _swapRowColumn;
 
         [SerializeField]
+        private bool _expandFieldsByColumn;
+
+        [SerializeField]
         private float _defaultRowHight = 46, _defaultColumnWidth = 80;
 
         [SerializeField]
-        private DictionarySerializable<int, float> _rowsHight, _columnsWidth;
+        private DictionarySerializable<int, float> _rowsHight, _columnsWidth, _fieldColumnsWidth;
 
         /// <summary>详情视图是否打开</summary>
         public bool tableDetailViewOpen { get => _tableDetailViewOpen; set => _tableDetailViewOpen = value; }
@@ -51,6 +54,9 @@ namespace Framework.Table
         /// <summary>打开后列表按互换后的行列显示。格子数据仍按原来的行列键存储。缺这项的旧设置按关闭处理。</summary>
         public bool swapRowColumn { get => _swapRowColumn; set => _swapRowColumn = value; }
 
+        /// <summary>打开后每条视图列按字段拆成字段列。缺这项的旧设置按关闭处理。</summary>
+        public bool expandFieldsByColumn { get => _expandFieldsByColumn; set => _expandFieldsByColumn = value; }
+
         /// <summary>默认行高</summary>
         public float defaultRowHight { get => _defaultRowHight; set => _defaultRowHight = value; }
 
@@ -62,6 +68,9 @@ namespace Framework.Table
 
         /// <summary>已设置的列宽</summary>
         public DictionarySerializable<int, float> columnsWidth { get => _columnsWidth; set => _columnsWidth = value; }
+
+        /// <summary>展开后已设置的字段列宽。键从 1 开始，对应当前布局列。</summary>
+        public DictionarySerializable<int, float> fieldColumnsWidth { get => _fieldColumnsWidth; set => _fieldColumnsWidth = value; }
 
         /// <summary>获取行高</summary>
         public float GetRowHight(int row)

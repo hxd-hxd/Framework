@@ -18,6 +18,8 @@ namespace Framework.Editor
 
         public int Row;
         public int Column;
+        /// <summary>展开后的字段下标。未展开时为 0。</summary>
+        public int FieldIndex;
         public Rect Rect;
         public bool Exists;
         public float ViewWidth;

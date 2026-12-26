@@ -9,6 +9,7 @@ namespace Framework.Editor
     /// 行高：专属设置优先。未强制默认行高时，内容行高可作下限或直接采用；强制后默认行高排在单元格前面。
     /// 只有虚单元格的行没有专属行高时，默认设置行高排在单元格内容行高前面。
     /// 列宽：专属设置，否则设置默认值，否则代码固定值。
+    /// 展开字段列时，默认列宽作用于每一个字段列；视图列宽等于组内字段列宽加上中间网格线。
     /// 固定列宽由各列申报。左侧冻结区宽度跟着可见固定列的总宽走。
     /// </summary>
     public sealed class TableMetrics
@@ -26,6 +27,7 @@ namespace Framework.Editor
         public const float ToolSize = 22f;
         public const float ToolButtonSize = 14f;
         public const float FrozenHeight = GridLine + ToolSize + GridLine + ColHeaderHeight + GridLine;
+        public const float FieldNameRowHeight = ColHeaderHeight;
 
         float[] _fixedColumnWidths = { RowHeaderWidth };
 
@@ -42,6 +44,10 @@ namespace Framework.Editor
         bool[] _rowHasRealCell;
         bool[] _columnExclusive;
         float[] _columnWidths;
+        bool[] _fieldColumnExclusive;
+        float[] _fieldColumnWidths;
+        bool _expandFields;
+        TableColumnLayout _layout;
 
         /// <summary>当前行头列宽度。未申报前用最小宽度。行头是第一条固定列。</summary>
         public float CurrentRowHeaderWidth
@@ -53,6 +59,29 @@ namespace Framework.Editor
         public int FixedColumnCount
         {
             get { return _fixedColumnWidths != null ? _fixedColumnWidths.Length : 0; }
+        }
+
+        /// <summary>打开后按字段列排布。列宽接口改走字段列，视图列宽改为组宽。</summary>
+        public bool ExpandFields
+        {
+            get { return _expandFields; }
+        }
+
+        /// <summary>当前冻结表头高度。展开后多出一行字段名。</summary>
+        public float CurrentFrozenHeight
+        {
+            get
+            {
+                if (!_expandFields)
+                    return FrozenHeight;
+                return FrozenHeight + GridLine + FieldNameRowHeight;
+            }
+        }
+
+        public void BindLayout(TableColumnLayout layout, bool expandFields)
+        {
+            _layout = layout;
+            _expandFields = expandFields;
         }
 
         /// <summary>左侧冻结区宽度，含工具头、全部可见固定列和网格线。</summary>
@@ -110,6 +139,21 @@ namespace Framework.Editor
         public float DefaultColumnWidth
         {
             get { return FallbackColumnWidth; }
+        }
+
+        /// <summary>铺视口时一条视图列的默认宽度。展开后按典型字段数把默认字段列宽加总。</summary>
+        public float DefaultViewColumnWidth
+        {
+            get
+            {
+                if (!_expandFields || _layout == null)
+                    return FallbackColumnWidth;
+
+                int fields = _layout.TypicalStoredFieldCount();
+                if (fields < 1)
+                    fields = 1;
+                return fields * FallbackColumnWidth + (fields - 1) * GridLine;
+            }
         }
 
         /// <summary>没有专属行高、单元格也没有声明内容行高时使用的高度。</summary>
@@ -247,6 +291,12 @@ namespace Framework.Editor
             get { return _columnExclusive != null ? _columnExclusive.Length : 0; }
         }
 
+        /// <summary>当前专属字段列宽数组长度。</summary>
+        public int ExclusiveFieldColumnCapacity
+        {
+            get { return _fieldColumnExclusive != null ? _fieldColumnExclusive.Length : 0; }
+        }
+
         public void ReplaceExclusiveRows(int count, Dictionary<int, float> keyedByTableKey)
         {
             count = ExpandCountToKeys(count, keyedByTableKey);
@@ -279,6 +329,23 @@ namespace Framework.Editor
                     continue;
                 _columnExclusive[i] = true;
                 _columnWidths[i] = ClampColumnWidth(width);
+            }
+        }
+
+        public void ReplaceExclusiveFieldColumns(int count, Dictionary<int, float> keyedByTableKey)
+        {
+            count = ExpandCountToKeys(count, keyedByTableKey);
+            _fieldColumnExclusive = new bool[count];
+            _fieldColumnWidths = new float[count];
+            if (keyedByTableKey == null)
+                return;
+            for (int i = 0; i < count; i++)
+            {
+                float width;
+                if (!keyedByTableKey.TryGetValue(TableEditorIndex.ToKey(i), out width))
+                    continue;
+                _fieldColumnExclusive[i] = true;
+                _fieldColumnWidths[i] = ClampColumnWidth(width);
             }
         }
 
@@ -317,6 +384,26 @@ namespace Framework.Editor
 
             _columnExclusive = exclusive;
             _columnWidths = next;
+        }
+
+        public void EnsureFieldColumns(int count)
+        {
+            if (count < 0)
+                count = 0;
+            int current = _fieldColumnWidths != null ? _fieldColumnWidths.Length : 0;
+            if (current >= count)
+                return;
+
+            bool[] exclusive = new bool[count];
+            float[] next = new float[count];
+            for (int i = 0; i < current; i++)
+            {
+                exclusive[i] = _fieldColumnExclusive != null && _fieldColumnExclusive[i];
+                next[i] = _fieldColumnWidths[i];
+            }
+
+            _fieldColumnExclusive = exclusive;
+            _fieldColumnWidths = next;
         }
 
         public void EnsureRows(int count)
@@ -374,7 +461,7 @@ namespace Framework.Editor
             return !_rowHasRealCell[row];
         }
 
-        /// <summary>清掉全部专属列宽，并把设置默认列宽改成这个值。</summary>
+        /// <summary>清掉当前模式下的全部专属列宽，并把设置默认列宽改成这个值。展开时清的是字段列宽。</summary>
         public void SetUniformColumnWidth(float width)
         {
             width = ClampColumnWidth(width);
@@ -385,7 +472,10 @@ namespace Framework.Editor
             }
 
             _settingsColumnWidth = width;
-            ClearExclusive(_columnExclusive);
+            if (_expandFields)
+                ClearExclusive(_fieldColumnExclusive);
+            else
+                ClearExclusive(_columnExclusive);
         }
 
         /// <summary>清掉全部专属行高，并把设置默认行高改成这个值。</summary>
@@ -404,9 +494,39 @@ namespace Framework.Editor
 
         public float ColumnWidth(int column)
         {
+            if (_expandFields)
+                return ViewGroupWidth(column);
             if (HasExclusiveColumnWidth(column))
                 return _columnWidths[column];
             return FallbackColumnWidth;
+        }
+
+        /// <summary>布局列宽度。未展开时与视图列宽相同。</summary>
+        public float FieldColumnWidth(int layoutColumn)
+        {
+            if (!_expandFields)
+                return ColumnWidth(layoutColumn);
+            if (HasExclusiveFieldColumnWidth(layoutColumn))
+                return _fieldColumnWidths[layoutColumn];
+            return FallbackColumnWidth;
+        }
+
+        float ViewGroupWidth(int viewColumn)
+        {
+            if (_layout == null)
+                return FallbackColumnWidth;
+
+            int start = _layout.ViewStart(viewColumn);
+            int count = _layout.MappedFieldCount(viewColumn);
+            float width = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                if (i > 0)
+                    width += GridLine;
+                width += FieldColumnWidth(start + i);
+            }
+
+            return width > 0f ? width : FallbackColumnWidth;
         }
 
         public float RowHeight(int row)
@@ -426,6 +546,14 @@ namespace Framework.Editor
         public bool HasExclusiveColumnWidth(int column)
         {
             return _columnExclusive != null && column >= 0 && column < _columnExclusive.Length && _columnExclusive[column];
+        }
+
+        public bool HasExclusiveFieldColumnWidth(int layoutColumn)
+        {
+            return _fieldColumnExclusive != null
+                && layoutColumn >= 0
+                && layoutColumn < _fieldColumnExclusive.Length
+                && _fieldColumnExclusive[layoutColumn];
         }
 
         public bool TryGetExclusiveRowHeight(int row, out float height)
@@ -452,6 +580,18 @@ namespace Framework.Editor
             return true;
         }
 
+        public bool TryGetExclusiveFieldColumnWidth(int layoutColumn, out float width)
+        {
+            if (!HasExclusiveFieldColumnWidth(layoutColumn))
+            {
+                width = 0f;
+                return false;
+            }
+
+            width = _fieldColumnWidths[layoutColumn];
+            return true;
+        }
+
         public void SetColumnWidth(int column, float width)
         {
             EnsureColumns(Mathf.Max(column + 1, _columnWidths != null ? _columnWidths.Length : 0));
@@ -459,6 +599,15 @@ namespace Framework.Editor
                 return;
             _columnExclusive[column] = true;
             _columnWidths[column] = ClampColumnWidth(width);
+        }
+
+        public void SetFieldColumnWidth(int layoutColumn, float width)
+        {
+            EnsureFieldColumns(Mathf.Max(layoutColumn + 1, _fieldColumnWidths != null ? _fieldColumnWidths.Length : 0));
+            if (_fieldColumnWidths == null || layoutColumn < 0 || layoutColumn >= _fieldColumnWidths.Length)
+                return;
+            _fieldColumnExclusive[layoutColumn] = true;
+            _fieldColumnWidths[layoutColumn] = ClampColumnWidth(width);
         }
 
         public void SetRowHeight(int row, float height)
@@ -486,9 +635,25 @@ namespace Framework.Editor
             _columnWidths[column] = 0f;
         }
 
+        public void ClearFieldColumnWidth(int layoutColumn)
+        {
+            if (!HasExclusiveFieldColumnWidth(layoutColumn))
+                return;
+            _fieldColumnExclusive[layoutColumn] = false;
+            _fieldColumnWidths[layoutColumn] = 0f;
+        }
+
         public void InsertColumnSize(int index)
         {
             InsertSlot(ref _columnExclusive, ref _columnWidths, index, false, 0f);
+        }
+
+        public void InsertFieldColumnGroup(int layoutIndex, int count)
+        {
+            if (count < 1)
+                count = 1;
+            for (int i = 0; i < count; i++)
+                InsertSlot(ref _fieldColumnExclusive, ref _fieldColumnWidths, layoutIndex + i, false, 0f);
         }
 
         public void InsertRowSize(int index)
@@ -509,6 +674,14 @@ namespace Framework.Editor
             RemoveSlot(ref _columnExclusive, ref _columnWidths, index);
         }
 
+        public void RemoveFieldColumnGroup(int layoutIndex, int count)
+        {
+            if (count < 1)
+                count = 1;
+            for (int i = 0; i < count; i++)
+                RemoveSlot(ref _fieldColumnExclusive, ref _fieldColumnWidths, layoutIndex);
+        }
+
         public void RemoveRowSize(int index)
         {
             RemoveSlot(ref _rowExclusive, ref _rowHeights, index);
@@ -519,12 +692,44 @@ namespace Framework.Editor
             MoveSlot(_columnExclusive, _columnWidths, from, to);
         }
 
+        public void MoveFieldColumnGroup(int fromView, int toView, TableColumnLayout layout)
+        {
+            if (layout == null || fromView == toView)
+                return;
+
+            int fromStart = layout.StoredViewStart(fromView);
+            int count = layout.StoredFieldCount(fromView);
+            if (count < 1)
+                count = 1;
+
+            bool[] exclusive = new bool[count];
+            float[] widths = new float[count];
+            for (int i = 0; i < count; i++)
+            {
+                int index = fromStart + i;
+                exclusive[i] = HasExclusiveFieldColumnWidth(index);
+                widths[i] = exclusive[i] ? _fieldColumnWidths[index] : 0f;
+            }
+
+            for (int i = 0; i < count; i++)
+                RemoveSlot(ref _fieldColumnExclusive, ref _fieldColumnWidths, fromStart);
+
+            int toStart = layout.StoredViewStart(toView);
+            if (fromView < toView)
+                toStart -= count;
+            if (toStart < 0)
+                toStart = 0;
+
+            for (int i = 0; i < count; i++)
+                InsertSlot(ref _fieldColumnExclusive, ref _fieldColumnWidths, toStart + i, exclusive[i], widths[i]);
+        }
+
         public void MoveRowSize(int from, int to)
         {
             MoveSlot(_rowExclusive, _rowHeights, from, to);
         }
 
-        /// <summary>前 <paramref name="count"/> 列占用的宽度，含每列后面的网格线。</summary>
+        /// <summary>前 <paramref name="count"/> 条视图列占用的宽度，含每列后面的网格线。</summary>
         public float ColumnOffset(int count)
         {
             float width = 0f;
@@ -533,6 +738,25 @@ namespace Framework.Editor
             for (int c = 0; c < count; c++)
                 width += ColumnWidth(c) + GridLine;
             return width;
+        }
+
+        /// <summary>前 <paramref name="count"/> 条布局列占用的宽度，含每列后面的网格线。</summary>
+        public float FieldColumnOffset(int count)
+        {
+            if (!_expandFields)
+                return ColumnOffset(count);
+
+            float width = 0f;
+            if (count <= 0)
+                return 0f;
+            for (int c = 0; c < count; c++)
+                width += FieldColumnWidth(c) + GridLine;
+            return width;
+        }
+
+        public float FieldColumnContentWidth(int layoutCount)
+        {
+            return FieldColumnOffset(layoutCount);
         }
 
         /// <summary>前 <paramref name="count"/> 行占用的高度，含每行下面的网格线。</summary>

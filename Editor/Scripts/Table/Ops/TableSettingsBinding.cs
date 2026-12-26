@@ -5,11 +5,12 @@ using UnityEngine;
 
 namespace Framework.Editor
 {
-    /// <summary>把行高、列宽、详情开关、详情栏宽度、始终显示输入框、强制默认行高、单元格字段名开关和行列互换写进表格设置。键与表格一致，从 1 开始。</summary>
+    /// <summary>把行高、列宽、详情开关、详情栏宽度、始终显示输入框、强制默认行高、单元格字段名开关、行列互换和按列展开字段写进表格设置。键与表格一致，从 1 开始。</summary>
     public sealed class TableSettingsBinding
     {
         readonly Dictionary<int, float> _rows = new Dictionary<int, float>();
         readonly Dictionary<int, float> _columns = new Dictionary<int, float>();
+        readonly Dictionary<int, float> _fieldColumns = new Dictionary<int, float>();
         bool _loaded;
         int _assetId;
         float _rowDefault;
@@ -19,6 +20,7 @@ namespace Framework.Editor
         bool _forceDefaultRowHeight;
         bool _showFieldNamesInCell;
         bool _swapRowColumn;
+        bool _expandFieldsByColumn;
 
         public void Load(TableAssetBase table, TableView view, TableMetrics metrics, TableDetailView detail, TableCellView cell, int rowCount, int columnCount)
         {
@@ -39,6 +41,7 @@ namespace Framework.Editor
                     _forceDefaultRowHeight = false;
                     _showFieldNamesInCell = false;
                     _swapRowColumn = false;
+                    _expandFieldsByColumn = false;
                     if (cell != null)
                     {
                         cell.AlwaysShowFields = false;
@@ -49,6 +52,7 @@ namespace Framework.Editor
                     {
                         view.ShowFieldNamesInCell = false;
                         view.SwapRowColumn = false;
+                        view.ExpandFieldsByColumn = false;
                     }
 
                     RestoreDetailWidth(view, TableView.DetailDefaultWidth);
@@ -61,6 +65,8 @@ namespace Framework.Editor
             {
                 _swapRowColumn = data.swapRowColumn;
                 view.SwapRowColumn = _swapRowColumn;
+                _expandFieldsByColumn = data.expandFieldsByColumn;
+                view.ExpandFieldsByColumn = _expandFieldsByColumn;
             }
 
             if (sameAsset && !SettingsChanged(data))
@@ -95,6 +101,10 @@ namespace Framework.Editor
             _swapRowColumn = data.swapRowColumn;
             if (view != null)
                 view.SwapRowColumn = _swapRowColumn;
+
+            _expandFieldsByColumn = data.expandFieldsByColumn;
+            if (view != null)
+                view.ExpandFieldsByColumn = _expandFieldsByColumn;
         }
 
         public void Save(TableAssetBase table, TableView view, TableMetrics metrics, TableDetailView detail, TableCellView cell, int rowCount, int columnCount)
@@ -111,6 +121,8 @@ namespace Framework.Editor
                 data.rowsHight = new Framework.DictionarySerializable<int, float>();
             if (data.columnsWidth == null)
                 data.columnsWidth = new Framework.DictionarySerializable<int, float>();
+            if (data.fieldColumnsWidth == null)
+                data.fieldColumnsWidth = new Framework.DictionarySerializable<int, float>();
 
             if (!Mathf.Approximately(data.defaultRowHight, metrics.ToolbarRowHeight))
             {
@@ -126,8 +138,10 @@ namespace Framework.Editor
 
             int exclusiveRows = Mathf.Max(rowCount, metrics.ExclusiveRowCapacity);
             int exclusiveColumns = Mathf.Max(columnCount, metrics.ExclusiveColumnCapacity);
+            int exclusiveFieldColumns = metrics.ExclusiveFieldColumnCapacity;
             changed |= StoreExclusive(data.rowsHight, exclusiveRows, metrics.TryGetExclusiveRowHeight);
             changed |= StoreExclusive(data.columnsWidth, exclusiveColumns, metrics.TryGetExclusiveColumnWidth);
+            changed |= StoreExclusive(data.fieldColumnsWidth, exclusiveFieldColumns, metrics.TryGetExclusiveFieldColumnWidth);
 
             if (detail != null && _detailOpen != detail.Expanded)
             {
@@ -171,6 +185,13 @@ namespace Framework.Editor
                 changed = true;
             }
 
+            if (view != null && _expandFieldsByColumn != view.ExpandFieldsByColumn)
+            {
+                _expandFieldsByColumn = view.ExpandFieldsByColumn;
+                data.expandFieldsByColumn = _expandFieldsByColumn;
+                changed = true;
+            }
+
             Remember(data);
 
             settings.FlushSizeMaps();
@@ -195,6 +216,7 @@ namespace Framework.Editor
             metrics.BindSettingsDefaults(data.defaultRowHight, data.defaultColumnWidth);
             metrics.ReplaceExclusiveRows(rowCount, Copy(data.rowsHight));
             metrics.ReplaceExclusiveColumns(columnCount, Copy(data.columnsWidth));
+            metrics.ReplaceExclusiveFieldColumns(0, Copy(data.fieldColumnsWidth));
             metrics.EnsureRows(rowCount);
             metrics.EnsureColumns(columnCount);
         }
@@ -207,7 +229,9 @@ namespace Framework.Editor
                 return true;
             if (!SameMap(_rows, data.rowsHight))
                 return true;
-            return !SameMap(_columns, data.columnsWidth);
+            if (!SameMap(_columns, data.columnsWidth))
+                return true;
+            return !SameMap(_fieldColumns, data.fieldColumnsWidth);
         }
 
         void Remember(TableSettingsData data)
@@ -216,6 +240,7 @@ namespace Framework.Editor
             _columnDefault = data.defaultColumnWidth;
             Replace(_rows, data.rowsHight);
             Replace(_columns, data.columnsWidth);
+            Replace(_fieldColumns, data.fieldColumnsWidth);
         }
 
         static bool StoreExclusive(

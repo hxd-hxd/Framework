@@ -32,6 +32,7 @@ namespace Framework.Editor
         bool _dragging;
         int _resizeIndex = -1;
         bool _resizeIsColumn;
+        bool _resizeIsFieldColumn;
         float _resizeStartMouse;
         float _resizeStartSize;
         int _hoverIndex = -1;
@@ -302,6 +303,16 @@ namespace Framework.Editor
 
         public void HandleResize(Rect line, int index, bool column, float min, float max)
         {
+            HandleResize(line, index, column, false, min, max);
+        }
+
+        public void HandleFieldResize(Rect line, int layoutColumn, float min, float max)
+        {
+            HandleResize(line, layoutColumn, true, true, min, max);
+        }
+
+        void HandleResize(Rect line, int index, bool column, bool fieldColumn, float min, float max)
+        {
             Rect hot = line;
             if (column)
             {
@@ -325,8 +336,14 @@ namespace Framework.Editor
                 GUIUtility.hotControl = id;
                 _resizeIndex = index;
                 _resizeIsColumn = column;
+                _resizeIsFieldColumn = fieldColumn;
                 _resizeStartMouse = column ? current.mousePosition.x : current.mousePosition.y;
-                _resizeStartSize = column ? _metrics.ColumnWidth(index) : _metrics.RowHeight(index);
+                if (!column)
+                    _resizeStartSize = _metrics.RowHeight(index);
+                else if (fieldColumn)
+                    _resizeStartSize = _metrics.FieldColumnWidth(index);
+                else
+                    _resizeStartSize = _metrics.ColumnWidth(index);
                 current.Use();
                 if (Repaint != null)
                     Repaint();
@@ -340,10 +357,12 @@ namespace Framework.Editor
             {
                 float delta = (column ? current.mousePosition.x : current.mousePosition.y) - _resizeStartMouse;
                 float size = Mathf.Clamp(_resizeStartSize + delta, min, max);
-                if (column)
-                    _metrics.SetColumnWidth(index, size);
-                else
+                if (!column)
                     _metrics.SetRowHeight(index, size);
+                else if (_resizeIsFieldColumn)
+                    _metrics.SetFieldColumnWidth(index, size);
+                else
+                    _metrics.SetColumnWidth(index, size);
                 current.Use();
                 if (Repaint != null)
                     Repaint();
@@ -354,6 +373,7 @@ namespace Framework.Editor
             {
                 GUIUtility.hotControl = 0;
                 _resizeIndex = -1;
+                _resizeIsFieldColumn = false;
                 current.Use();
                 if (Repaint != null)
                     Repaint();

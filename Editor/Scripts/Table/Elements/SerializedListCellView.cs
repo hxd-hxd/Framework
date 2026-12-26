@@ -34,7 +34,8 @@ namespace Framework.Editor
 
         public override void OnGUIEmpty(TableContext context)
         {
-            DrawHole(context, DropHoleContent);
+            bool showPlus = context == null || context.FieldIndex <= 0;
+            DrawHole(context, showPlus ? DropHoleContent : null);
             HandleHoleDrag(context);
         }
 

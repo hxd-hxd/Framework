@@ -57,7 +57,9 @@ namespace Framework.Editor
         readonly List<Rect> _fixedColumnStrips = new List<Rect>(4);
         readonly List<Rect> _fixedColumnHeaderStrips = new List<Rect>(4);
         readonly TableFieldNameColumn _fieldNameColumn = new TableFieldNameColumn();
+        readonly TableColumnLayout _columnLayout = new TableColumnLayout();
         Rect _fixedColumnsView;
+        Rect _fieldNameView;
 
         const float DetailSideBySideWidth = 760f;
         public const float DetailDefaultWidth = 200f;
@@ -120,6 +122,20 @@ namespace Framework.Editor
 
         /// <summary>打开后每个格子显示字段名。关闭后字段名改到左侧固定列，格子默认只显示值。</summary>
         public bool ShowFieldNamesInCell { get; set; }
+
+        bool _expandFieldsByColumn;
+
+        /// <summary>打开后每条视图列拆成字段列。行列互换后展开的是当前视图列。</summary>
+        public bool ExpandFieldsByColumn
+        {
+            get { return _expandFieldsByColumn; }
+            set { SetExpandFieldsByColumn(value); }
+        }
+
+        public TableColumnLayout ColumnLayout
+        {
+            get { return _columnLayout; }
+        }
 
         bool _swapRowColumn;
 
@@ -249,6 +265,7 @@ namespace Framework.Editor
                 Toolbar = new TableToolbar();
 
             SyncDisplaySwap();
+            Cell.ExpandFieldsByColumn = _expandFieldsByColumn;
             Cell.SyncContent(_contentGeneration);
             if (Cell.DeclaresContentRowHeight)
                 Metrics.SetDeclaredRowHeight(Cell.PreferredRowHeight, Cell.ContentRowHeightAsFloor);
@@ -256,11 +273,12 @@ namespace Framework.Editor
                 Metrics.ClearDeclaredRowHeight();
             Metrics.SetForceDefaultRowHeight(Cell.ForceDefaultRowHeight);
             _viewRowCount = HoldFill(_viewRowCount, CommittedLineCount(Model.RowCount, _viewportHeight, Metrics.UniformRowHeight, _rowExtent));
-            _viewColumnCount = HoldFill(_viewColumnCount, CommittedLineCount(Model.ColumnCount, _viewportWidth, Metrics.DefaultColumnWidth, _columnExtent));
+            _viewColumnCount = HoldFill(_viewColumnCount, CommittedLineCount(Model.ColumnCount, _viewportWidth, Metrics.DefaultViewColumnWidth, _columnExtent));
             Selection.Clamp(_viewRowCount, _viewColumnCount);
             Selection.SetViewSize(_viewRowCount, _viewColumnCount);
             Metrics.EnsureColumns(Model.ColumnCount);
             Metrics.EnsureRows(Model.RowCount);
+            RebuildColumnLayout();
             RefreshHoleOnlyRows();
             if (RowHeader != null)
                 RowHeader.AxisTitleText = RowAxisTitle;
@@ -366,6 +384,8 @@ namespace Framework.Editor
                 int focusRow = Selection.FocusRow >= 0 ? Selection.FocusRow : 0;
                 Model.InsertColumn(index);
                 Metrics.InsertColumnSize(index);
+                Metrics.InsertFieldColumnGroup(_columnLayout.StoredViewStart(index), FieldGroupCountForInsert(index));
+                RebuildColumnLayout();
                 Selection.SetOnlyCell(focusRow, index);
             });
         }
@@ -390,6 +410,8 @@ namespace Framework.Editor
                     return;
                 Model.DeleteColumn(column);
                 Metrics.RemoveColumnSize(column);
+                Metrics.RemoveFieldColumnGroup(_columnLayout.StoredViewStart(column), _columnLayout.StoredFieldCount(column));
+                RebuildColumnLayout();
                 Selection.AfterDeleteColumn(column, ViewColumnCountNow());
             });
         }
@@ -432,6 +454,8 @@ namespace Framework.Editor
                     return;
                 Model.MoveColumn(from, to);
                 Metrics.MoveColumnSize(from, to);
+                Metrics.MoveFieldColumnGroup(from, to, _columnLayout);
+                RebuildColumnLayout();
                 Selection.AfterMoveColumn(from, to);
             });
         }
@@ -722,6 +746,20 @@ namespace Framework.Editor
 
             // 工具栏在网格前面绘制。这一帧先记下开关，下一帧再改映射，避免同一帧里行列数量对不上。
             _swapRowColumn = swap;
+            ResetViewAfterAxisChange();
+        }
+
+        void SetExpandFieldsByColumn(bool expand)
+        {
+            if (_expandFieldsByColumn == expand)
+                return;
+
+            _expandFieldsByColumn = expand;
+            ResetViewAfterAxisChange();
+        }
+
+        void ResetViewAfterAxisChange()
+        {
             if (Selection != null)
                 Selection.Clear();
 
@@ -734,6 +772,26 @@ namespace Framework.Editor
             NotifyContentChanged();
             if (Repaint != null)
                 Repaint();
+        }
+
+        void RebuildColumnLayout()
+        {
+            int viewColumns = _viewColumnCount > 0 ? _viewColumnCount : (Model != null ? Model.ColumnCount + 1 : 1);
+            _columnLayout.Rebuild(_expandFieldsByColumn, viewColumns, Cell);
+            if (Metrics != null)
+            {
+                Metrics.BindLayout(_columnLayout, _expandFieldsByColumn);
+                Metrics.EnsureFieldColumns(Mathf.Max(_columnLayout.LayoutCount, _columnLayout.StoredLayoutCount));
+            }
+        }
+
+        int FieldGroupCountForInsert(int index)
+        {
+            if (_columnLayout.ViewCount <= 0)
+                return 1;
+            if (index >= 0 && index < _columnLayout.ViewCount)
+                return _columnLayout.StoredFieldCount(index);
+            return _columnLayout.TypicalStoredFieldCount();
         }
 
         void SyncDisplaySwap()
@@ -792,7 +850,7 @@ namespace Framework.Editor
 
             ConsiderEdgeExtend(clientWidth, clientHeight, contentWidth, contentHeight, rowCount, columnCount);
             int nextRows = HoldFill(_viewRowCount, CommittedLineCount(Model.RowCount, _viewportHeight, Metrics.UniformRowHeight, _rowExtent));
-            int nextColumns = HoldFill(_viewColumnCount, CommittedLineCount(Model.ColumnCount, _viewportWidth, Metrics.DefaultColumnWidth, _columnExtent));
+            int nextColumns = HoldFill(_viewColumnCount, CommittedLineCount(Model.ColumnCount, _viewportWidth, Metrics.DefaultViewColumnWidth, _columnExtent));
             if ((nextRows != _viewRowCount || nextColumns != _viewColumnCount) && Repaint != null)
                 Repaint();
         }
@@ -839,7 +897,7 @@ namespace Framework.Editor
                 clientWidth,
                 contentWidth,
                 _scroll.x,
-                Metrics.DefaultColumnWidth,
+                Metrics.DefaultViewColumnWidth,
                 ref _columnExtent,
                 ref _columnExtendArmed,
                 ref _columnExtendScroll,
@@ -960,6 +1018,10 @@ namespace Framework.Editor
 
         void DrawGrid(bool expand)
         {
+            if (Cell != null)
+                Cell.ExpandFieldsByColumn = _expandFieldsByColumn;
+            RebuildColumnLayout();
+            ApplyFixedColumnWidths();
             int rowCount = _viewRowCount;
             int columnCount = _viewColumnCount;
             Pointer.EnsureHeaderRects(rowCount, columnCount);
@@ -970,11 +1032,12 @@ namespace Framework.Editor
             Pointer.BeginInsertHoverScan();
 
             float bodyHeight = Metrics.RowsContentHeight(rowCount);
-            float scrollHeight = Mathf.Max(60f, Mathf.Clamp(TableMetrics.FrozenHeight + bodyHeight + 8f, 150f, 460f) - TableMetrics.FrozenHeight);
+            float frozenHeight = Metrics.CurrentFrozenHeight;
+            float scrollHeight = Mathf.Max(60f, Mathf.Clamp(frozenHeight + bodyHeight + 8f, 150f, 460f) - frozenHeight);
             bool live = UnityEngine.Event.current.type != UnityEngine.EventType.Layout && UnityEngine.Event.current.type != UnityEngine.EventType.Used;
 
             EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(expand));
-            Rect headerBand = GUILayoutUtility.GetRect(0f, 100000f, TableMetrics.FrozenHeight, TableMetrics.FrozenHeight, GUILayout.ExpandWidth(true));
+            Rect headerBand = GUILayoutUtility.GetRect(0f, 100000f, frozenHeight, frozenHeight, GUILayout.ExpandWidth(true));
             EditorGUILayout.BeginHorizontal(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(expand));
             Rect rowSlot = expand
                 ? GUILayoutUtility.GetRect(Metrics.FrozenWidth, Metrics.FrozenWidth, 60f, 100000f, GUILayout.ExpandHeight(true))
@@ -1105,19 +1168,25 @@ namespace Framework.Editor
                 bool hasEmphasizedVertical = false;
                 for (int c = columnStart; c < columnEnd; c++)
                 {
-                    float columnWidth = Metrics.ColumnWidth(c);
                     bool exists = Model.HasCell(r, c);
-                    DrawDataCell(r, c, new Rect(x, y, columnWidth, rowHeight), exists);
-                    x += columnWidth;
-                    Rect line = new Rect(x, y, TableMetrics.GridLine, rowHeight);
-                    PaintVerticalGridLine(line, c, false);
-                    if (Pointer.IsResizeDividerDragging(c, true))
+                    int fieldStart = _columnLayout.ViewStart(c);
+                    int fieldCount = _columnLayout.MappedFieldCount(c);
+                    for (int field = 0; field < fieldCount; field++)
                     {
-                        emphasizedVertical = line;
-                        hasEmphasizedVertical = true;
-                    }
+                        int layoutColumn = fieldStart + field;
+                        float columnWidth = Metrics.FieldColumnWidth(layoutColumn);
+                        DrawDataCell(r, c, field, new Rect(x, y, columnWidth, rowHeight), exists);
+                        x += columnWidth;
+                        Rect line = new Rect(x, y, TableMetrics.GridLine, rowHeight);
+                        PaintVerticalGridLine(line, layoutColumn, false);
+                        if (Pointer.IsResizeDividerDragging(layoutColumn, true))
+                        {
+                            emphasizedVertical = line;
+                            hasEmphasizedVertical = true;
+                        }
 
-                    x += TableMetrics.GridLine;
+                        x += TableMetrics.GridLine;
+                    }
                 }
 
                 if (hasEmphasizedVertical)
@@ -1226,7 +1295,11 @@ namespace Framework.Editor
 
             float localX = current.mousePosition.x - viewport.x + _scroll.x;
             float localY = current.mousePosition.y - viewport.y + _scroll.y;
-            int column = LineIndexAt(localX, columnCount, true);
+            int layoutColumn = _expandFieldsByColumn
+                ? _columnLayout.LayoutColumnAt(localX, Metrics)
+                : LineIndexAt(localX, columnCount, true);
+            int column = _expandFieldsByColumn ? _columnLayout.ViewColumnOf(layoutColumn) : layoutColumn;
+            int fieldIndex = _expandFieldsByColumn ? _columnLayout.FieldIndexOf(layoutColumn) : 0;
             int row = LineIndexAt(localY, rowCount, false);
             if (row < 0 || column < 0 || row >= rowCount || column >= columnCount)
                 return;
@@ -1234,24 +1307,26 @@ namespace Framework.Editor
                 return;
 
             Rect rect = new Rect(
-                viewport.x - _scroll.x + Metrics.ColumnOffset(column),
+                viewport.x - _scroll.x + (_expandFieldsByColumn ? Metrics.FieldColumnOffset(layoutColumn) : Metrics.ColumnOffset(column)),
                 viewport.y - _scroll.y + Metrics.RowOffset(row),
-                Metrics.ColumnWidth(column),
+                _expandFieldsByColumn ? Metrics.FieldColumnWidth(layoutColumn) : Metrics.ColumnWidth(column),
                 Metrics.RowHeight(row));
             if (!rect.Contains(current.mousePosition))
                 return;
 
             _context.Row = row;
             _context.Column = column;
+            _context.FieldIndex = fieldIndex;
             _context.Rect = rect;
             _context.Exists = true;
             Cell.TryHandleWheel(_context);
         }
 
-        void DrawDataCell(int row, int column, Rect rect, bool exists)
+        void DrawDataCell(int row, int column, int fieldIndex, Rect rect, bool exists)
         {
             _context.Row = row;
             _context.Column = column;
+            _context.FieldIndex = fieldIndex;
             _context.Rect = rect;
             _context.Exists = exists;
 
@@ -1311,9 +1386,19 @@ namespace Framework.Editor
             float toolBand = TableMetrics.GridLine + TableMetrics.ToolSize;
             float nameBandY = headerBand.y + toolBand;
             float nameBandHeight = Mathf.Max(TableMetrics.GridLine, headerBand.yMax - nameBandY);
+            float columnHeaderBandHeight = _expandFieldsByColumn
+                ? TableMetrics.GridLine + TableMetrics.ColHeaderHeight
+                : nameBandHeight;
+            float fieldNameBandY = nameBandY + columnHeaderBandHeight;
+            float fieldNameBandHeight = _expandFieldsByColumn
+                ? Mathf.Max(0f, headerBand.yMax - fieldNameBandY)
+                : 0f;
             float rowToolWidth = TableMetrics.GridLine + TableMetrics.ToolSize;
             Rect columnToolView = new Rect(scrollSlot.x, headerBand.y, clientWidth, toolBand);
-            Rect columnView = new Rect(scrollSlot.x, nameBandY, clientWidth, nameBandHeight);
+            Rect columnView = new Rect(scrollSlot.x, nameBandY, clientWidth, columnHeaderBandHeight);
+            _fieldNameView = _expandFieldsByColumn
+                ? new Rect(scrollSlot.x, fieldNameBandY, clientWidth, fieldNameBandHeight)
+                : default(Rect);
             Rect rowToolView = new Rect(rowSlot.x, scrollSlot.y, rowToolWidth, clientHeight);
             Rect toolCorner = new Rect(rowSlot.x, headerBand.y, rowToolWidth, toolBand);
             Rect rowHead = new Rect(rowSlot.x, nameBandY, rowToolWidth, nameBandHeight);
@@ -1365,6 +1450,19 @@ namespace Framework.Editor
             finally
             {
                 GUI.EndGroup();
+            }
+
+            if (_expandFieldsByColumn && _fieldNameView.height > 1f)
+            {
+                GUI.BeginGroup(_fieldNameView);
+                try
+                {
+                    DrawFieldNameStrip(columnCount, scrollX);
+                }
+                finally
+                {
+                    GUI.EndGroup();
+                }
             }
 
             GUI.BeginGroup(rowToolView);
@@ -1636,6 +1734,7 @@ namespace Framework.Editor
             EditorGUI.DrawRect(new Rect(-scrollX, 0f, width, TableMetrics.GridLine), TableChrome.GridLineColor());
             Rect emphasizedVertical = default(Rect);
             bool hasEmphasizedVertical = false;
+            bool allowResize = !_expandFieldsByColumn;
             for (int c = start; c < end; c++)
             {
                 float columnWidth = Metrics.ColumnWidth(c);
@@ -1645,6 +1744,7 @@ namespace Framework.Editor
 
                 _context.Row = 0;
                 _context.Column = c;
+                _context.FieldIndex = 0;
                 _context.Rect = rect;
                 UnityEngine.Event current = UnityEngine.Event.current;
                 if (current.type == UnityEngine.EventType.MouseDown && current.button == 1 && rect.Contains(current.mousePosition))
@@ -1660,8 +1760,8 @@ namespace Framework.Editor
 
                 x += columnWidth;
                 Rect line = new Rect(x, TableMetrics.GridLine, TableMetrics.GridLine, TableMetrics.ColHeaderHeight);
-                PaintVerticalGridLine(line, c, true);
-                if (Pointer.IsResizeDividerDragging(c, true))
+                PaintVerticalGridLine(line, c, allowResize);
+                if (allowResize && Pointer.IsResizeDividerDragging(c, true))
                 {
                     emphasizedVertical = line;
                     hasEmphasizedVertical = true;
@@ -1670,9 +1770,71 @@ namespace Framework.Editor
                 x += TableMetrics.GridLine;
             }
 
-            EditorGUI.DrawRect(new Rect(-scrollX, TableMetrics.GridLine + TableMetrics.ColHeaderHeight, width, TableMetrics.GridLine), TableChrome.GridLineColor());
+            if (!_expandFieldsByColumn)
+                EditorGUI.DrawRect(new Rect(-scrollX, TableMetrics.GridLine + TableMetrics.ColHeaderHeight, width, TableMetrics.GridLine), TableChrome.GridLineColor());
             if (hasEmphasizedVertical)
                 DrawEmphasizedDivider(emphasizedVertical, true);
+        }
+
+        void DrawFieldNameStrip(int columnCount, float scrollX)
+        {
+            float width = Metrics.FieldColumnContentWidth(_columnLayout.LayoutCount);
+            int startView = Mathf.Clamp(_visibleColumnStart, 0, columnCount);
+            int endView = Mathf.Clamp(_visibleColumnEnd, startView, columnCount);
+            int start = _columnLayout.ViewStart(startView);
+            int end = endView < columnCount ? _columnLayout.ViewStart(endView) : _columnLayout.LayoutCount;
+            float x = -scrollX + Metrics.FieldColumnOffset(start);
+            EditorGUI.DrawRect(new Rect(-scrollX, 0f, width, TableMetrics.GridLine), TableChrome.GridLineColor());
+            Rect emphasizedVertical = default(Rect);
+            bool hasEmphasizedVertical = false;
+            GUIStyle style = FieldNameHeaderStyle();
+            for (int layout = start; layout < end; layout++)
+            {
+                int view = _columnLayout.ViewColumnOf(layout);
+                int field = _columnLayout.FieldIndexOf(layout);
+                float columnWidth = Metrics.FieldColumnWidth(layout);
+                Rect rect = new Rect(x, TableMetrics.GridLine, columnWidth, TableMetrics.FieldNameRowHeight);
+                EditorGUI.DrawRect(rect, TableChrome.HeaderColor());
+                GUI.Label(rect, _columnLayout.FieldName(view, field), style);
+
+                UnityEngine.Event current = UnityEngine.Event.current;
+                if (current.type == UnityEngine.EventType.MouseDown && current.button == 1 && rect.Contains(current.mousePosition))
+                {
+                    ShowFieldColumnMenu(layout);
+                    current.Use();
+                }
+
+                x += columnWidth;
+                Rect line = new Rect(x, TableMetrics.GridLine, TableMetrics.GridLine, TableMetrics.FieldNameRowHeight);
+                PaintFieldVerticalGridLine(line, layout, true);
+                if (Pointer.IsResizeDividerDragging(layout, true))
+                {
+                    emphasizedVertical = line;
+                    hasEmphasizedVertical = true;
+                }
+
+                x += TableMetrics.GridLine;
+            }
+
+            EditorGUI.DrawRect(new Rect(-scrollX, TableMetrics.GridLine + TableMetrics.FieldNameRowHeight, width, TableMetrics.GridLine), TableChrome.GridLineColor());
+            if (hasEmphasizedVertical)
+                DrawEmphasizedDivider(emphasizedVertical, true);
+        }
+
+        static GUIStyle _fieldNameHeaderStyle;
+
+        static GUIStyle FieldNameHeaderStyle()
+        {
+            if (_fieldNameHeaderStyle == null)
+            {
+                _fieldNameHeaderStyle = new GUIStyle(EditorStyles.miniBoldLabel)
+                {
+                    alignment = TextAnchor.MiddleCenter,
+                    clipping = TextClipping.Clip
+                };
+            }
+
+            return _fieldNameHeaderStyle;
         }
 
         void DrawFixedColumnStrip(TableFixedColumn column, int visibleIndex, int rowCount, float scrollY, float viewWidth)
@@ -1740,6 +1902,15 @@ namespace Framework.Editor
                 DrawEmphasizedDivider(rect, true);
             if (allowResize && resizeColumn >= 0)
                 Pointer.HandleResize(rect, resizeColumn, true, TableMetrics.MinColumnWidth, TableMetrics.MaxColumnWidth);
+        }
+
+        void PaintFieldVerticalGridLine(Rect rect, int layoutColumn, bool allowResize)
+        {
+            EditorGUI.DrawRect(rect, TableChrome.GridLineColor());
+            if (layoutColumn >= 0 && Pointer.IsResizeDividerDragging(layoutColumn, true))
+                DrawEmphasizedDivider(rect, true);
+            if (allowResize && layoutColumn >= 0)
+                Pointer.HandleFieldResize(rect, layoutColumn, TableMetrics.MinColumnWidth, TableMetrics.MaxColumnWidth);
         }
 
         void PaintHorizontalGridLine(Rect rect, int resizeRow, bool allowResize)
@@ -1851,7 +2022,8 @@ namespace Framework.Editor
             GenericMenu menu = new GenericMenu();
             bool any = ColumnHeader != null && ColumnHeader.PopulateMenu(menu, _context);
             any = AddColumnStructure(menu, column, any);
-            AddColumnSizeMenu(menu, column, any);
+            if (!_expandFieldsByColumn)
+                AddColumnSizeMenu(menu, column, any);
             if (onColumnMenuPopulated != null)
                 onColumnMenuPopulated(menu, _context);
             AddPadRows(menu);
@@ -2061,6 +2233,28 @@ namespace Framework.Editor
             });
         }
 
+        void ShowFieldColumnMenu(int layoutColumn)
+        {
+            GenericMenu menu = new GenericMenu();
+            AddFieldColumnSizeMenu(menu, layoutColumn, false);
+            if (menu.GetItemCount() == 0)
+                menu.AddDisabledItem(new GUIContent("设置列宽"));
+            menu.ShowAsContext();
+        }
+
+        void AddFieldColumnSizeMenu(GenericMenu menu, int layoutColumn, bool any)
+        {
+            if (menu == null || Metrics == null || layoutColumn < 0)
+                return;
+            if (any)
+                menu.AddSeparator("");
+            menu.AddItem(new GUIContent("设置列宽"), false, () => OpenFieldColumnWidthWindow(layoutColumn));
+            if (Metrics.HasExclusiveFieldColumnWidth(layoutColumn))
+                menu.AddItem(new GUIContent("清除列宽"), false, () => ClearExclusiveFieldColumnWidth(layoutColumn));
+            else
+                menu.AddDisabledItem(new GUIContent("清除列宽"));
+        }
+
         void OpenColumnWidthWindow(int column)
         {
             if (Metrics == null || column < 0)
@@ -2074,6 +2268,30 @@ namespace Framework.Editor
                 if (Repaint != null)
                     Repaint();
             });
+        }
+
+        void OpenFieldColumnWidthWindow(int layoutColumn)
+        {
+            if (Metrics == null || layoutColumn < 0)
+                return;
+            float current = Metrics.FieldColumnWidth(layoutColumn);
+            TableSizeEditWindow.Open("设置列宽", "列宽", current, TableMetrics.MinColumnWidth, TableMetrics.MaxColumnWidth, width =>
+            {
+                if (Metrics == null)
+                    return;
+                Metrics.SetFieldColumnWidth(layoutColumn, width);
+                if (Repaint != null)
+                    Repaint();
+            });
+        }
+
+        void ClearExclusiveFieldColumnWidth(int layoutColumn)
+        {
+            if (Metrics == null)
+                return;
+            Metrics.ClearFieldColumnWidth(layoutColumn);
+            if (Repaint != null)
+                Repaint();
         }
 
         void ClearExclusiveRowHeight(int row)

@@ -34,6 +34,9 @@ namespace Framework.Editor
         static readonly GUIContent SwapRowColumnContent = new GUIContent(
             "行列互换",
             "打开后行数据按列显示，列数据按行显示。格子仍按原来的行列保存。");
+        static readonly GUIContent ExpandFieldsContent = new GUIContent(
+            "按列展开字段",
+            "打开后每条视图列拆成字段列，字段名显示在上方固定行。行列互换后展开的是视图列。");
 
         enum Command
         {
@@ -57,6 +60,7 @@ namespace Framework.Editor
             AlwaysShowFields,
             ShowFieldNamesInCell,
             SwapRowColumn,
+            ExpandFieldsByColumn,
         }
 
         struct DisplayToggleEntry
@@ -174,7 +178,7 @@ namespace Framework.Editor
             if (cell != null)
                 count++;
             if (view != null)
-                count += 2;
+                count += 3;
 
             DisplayToggleEntry[] entries = new DisplayToggleEntry[count];
             int index = 0;
@@ -202,6 +206,12 @@ namespace Framework.Editor
                     Value = view.SwapRowColumn,
                     Kind = DisplayToggle.SwapRowColumn,
                 };
+                entries[index++] = new DisplayToggleEntry
+                {
+                    Content = ExpandFieldsContent,
+                    Value = view.ExpandFieldsByColumn,
+                    Kind = DisplayToggle.ExpandFieldsByColumn,
+                };
             }
 
             return entries;
@@ -224,6 +234,9 @@ namespace Framework.Editor
                     break;
                 case DisplayToggle.SwapRowColumn:
                     view.SwapRowColumn = value;
+                    break;
+                case DisplayToggle.ExpandFieldsByColumn:
+                    view.ExpandFieldsByColumn = value;
                     break;
             }
         }

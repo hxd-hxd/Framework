@@ -20,6 +20,7 @@ namespace Framework.Table
             {
                 rowsHight = new DictionarySerializable<int, float>(),
                 columnsWidth = new DictionarySerializable<int, float>(),
+                fieldColumnsWidth = new DictionarySerializable<int, float>(),
             };
         }
 
@@ -42,6 +43,8 @@ namespace Framework.Table
                 settingsData.rowsHight.FlushSerializedEntries();
             if (settingsData.columnsWidth != null)
                 settingsData.columnsWidth.FlushSerializedEntries();
+            if (settingsData.fieldColumnsWidth != null)
+                settingsData.fieldColumnsWidth.FlushSerializedEntries();
         }
     }
 }

@@ -30,7 +30,7 @@ namespace Framework.Editor
         {
             get
             {
-                if (_view == null || _view.ShowFieldNamesInCell)
+                if (_view == null || _view.ShowFieldNamesInCell || _view.ExpandFieldsByColumn)
                     return false;
                 TableCellView cell = _view.Cell;
                 return cell != null && cell.ProvidesRowFieldNames;

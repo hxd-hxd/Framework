@@ -21,6 +21,9 @@ namespace Framework.Editor
         /// <summary>勾选后，没有专属行高的行优先使用默认行高，不再被单元格内容高度抬高。</summary>
         public bool ForceDefaultRowHeight { get; set; }
 
+        /// <summary>打开后按字段列绘制。由外壳每帧写入。</summary>
+        public bool ExpandFieldsByColumn { get; set; }
+
         /// <summary>方案二下是否提供左侧字段名固定列。基类默认不提供。</summary>
         public virtual bool ProvidesRowFieldNames
         {
@@ -29,6 +32,13 @@ namespace Framework.Editor
 
         /// <summary>填入该行要显示的字段名。外壳和固定列不解析具体字段。</summary>
         public virtual void CopyRowFieldNames(int row, List<GUIContent> names)
+        {
+            if (names != null)
+                names.Clear();
+        }
+
+        /// <summary>填入该视图列展开后的字段名。默认不申报，外壳按单列处理。</summary>
+        public virtual void CopyViewColumnFieldNames(int viewColumn, List<GUIContent> names)
         {
             if (names != null)
                 names.Clear();
@@ -118,7 +128,8 @@ namespace Framework.Editor
         /// </summary>
         public virtual void OnGUIEmpty(TableContext context)
         {
-            DrawHole(context, PlusContent);
+            bool showPlus = context == null || context.FieldIndex <= 0;
+            DrawHole(context, showPlus ? PlusContent : null);
         }
 
         /// <summary>布局时记下是否始终显示输入框，以及本帧格子是否显示字段名。同一帧后面的事件沿用这份结果，控件编号才稳定。</summary>
@@ -134,8 +145,9 @@ namespace Framework.Editor
                 return;
 
             _fieldsVisible = AlwaysShowFields;
+            bool expand = context != null && context.View != null && context.View.ExpandFieldsByColumn;
             bool inCell = context != null && context.View != null && context.View.ShowFieldNamesInCell;
-            _showFieldNamesInCell = inCell || KeepsFieldNamesInCell;
+            _showFieldNamesInCell = !expand && (inCell || KeepsFieldNamesInCell);
         }
 
         /// <summary>本帧格子是否显示字段名。在布局时定下，同一帧后面的事件不再改。</summary>

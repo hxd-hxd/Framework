@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
@@ -12,12 +13,51 @@ namespace Framework.Editor
         static readonly GUIContent PlusContent = new GUIContent("+", "再次点击已选中的虚格以创建");
         static GUIStyle _holeStyle;
         bool _fieldsVisible;
+        bool _showFieldNamesInCell;
 
         /// <summary>打开后每个实格都画输入框。关闭时只有选中格画输入框。实际切换跟布局走，避免同一帧控件编号错位。</summary>
         public bool AlwaysShowFields { get; set; }
 
         /// <summary>勾选后，没有专属行高的行优先使用默认行高，不再被单元格内容高度抬高。</summary>
         public bool ForceDefaultRowHeight { get; set; }
+
+        /// <summary>方案二下是否提供左侧字段名固定列。基类默认不提供。</summary>
+        public virtual bool ProvidesRowFieldNames
+        {
+            get { return false; }
+        }
+
+        /// <summary>填入该行要显示的字段名。外壳和固定列不解析具体字段。</summary>
+        public virtual void CopyRowFieldNames(int row, List<GUIContent> names)
+        {
+            if (names != null)
+                names.Clear();
+        }
+
+        /// <summary>填入该行各字段块的高度。默认不申报，固定列按单行排列。</summary>
+        public virtual void CopyRowFieldHeights(int row, List<float> heights)
+        {
+            if (heights != null)
+                heights.Clear();
+        }
+
+        /// <summary>字段名与格子内第一行字段对齐时的上边距。</summary>
+        public virtual float FieldNamePadTop
+        {
+            get { return 4f; }
+        }
+
+        /// <summary>字段名各行之间的间距，与格子内字段间距一致。</summary>
+        public virtual float FieldNameGap
+        {
+            get { return 2f; }
+        }
+
+        /// <summary>方案二下是否仍在格子里画字段名。子类覆盖为 true 即可不遵守默认规则。</summary>
+        public virtual bool KeepsFieldNamesInCell
+        {
+            get { return false; }
+        }
 
         /// <summary>为 true 时，没有专属行高的行会采用 <see cref="PreferredRowHeight"/>。</summary>
         public virtual bool DeclaresContentRowHeight
@@ -53,7 +93,7 @@ namespace Framework.Editor
         {
         }
 
-        /// <summary>指针落在字段上时，选区让给 Unity。Ctrl+C / Ctrl+V 仍复制粘贴整格。</summary>
+        /// <summary>指针落在字段上时，选区让给 Unity。Ctrl+C 仍复制焦点整格；多选时 Ctrl+V 粘贴到全部选中格。</summary>
         public virtual bool PointerOnField(TableContext context)
         {
             return false;
@@ -81,11 +121,27 @@ namespace Framework.Editor
             DrawHole(context, PlusContent);
         }
 
-        /// <summary>布局时记下是否始终显示输入框。同一帧后面的事件沿用这份结果，控件编号才稳定。</summary>
+        /// <summary>布局时记下是否始终显示输入框，以及本帧格子是否显示字段名。同一帧后面的事件沿用这份结果，控件编号才稳定。</summary>
         protected void CaptureShowFields()
         {
-            if (UnityEngine.Event.current.type == UnityEngine.EventType.Layout)
-                _fieldsVisible = AlwaysShowFields;
+            CaptureShowFields(null);
+        }
+
+        /// <summary>布局时记下输入框和字段名显示。方案一始终在格子里显示字段名；方案二看 <see cref="KeepsFieldNamesInCell"/>。</summary>
+        protected void CaptureShowFields(TableContext context)
+        {
+            if (UnityEngine.Event.current == null || UnityEngine.Event.current.type != UnityEngine.EventType.Layout)
+                return;
+
+            _fieldsVisible = AlwaysShowFields;
+            bool inCell = context != null && context.View != null && context.View.ShowFieldNamesInCell;
+            _showFieldNamesInCell = inCell || KeepsFieldNamesInCell;
+        }
+
+        /// <summary>本帧格子是否显示字段名。在布局时定下，同一帧后面的事件不再改。</summary>
+        protected bool ShowsFieldNamesInCell
+        {
+            get { return _showFieldNamesInCell; }
         }
 
         /// <summary>始终显示输入框时每个实格都画字段。否则只有本帧布局时记下的焦点格。</summary>

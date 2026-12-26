@@ -31,6 +31,9 @@ namespace Framework.Editor
         /// <summary>展开且带滚动条时，从面板宽度里扣掉的滚动条宽度。</summary>
         const float DetailScrollBarWidth = 16f;
 
+        /// <summary>检视面板详情正文左侧留给折页三角的宽度。和 Unity 一级缩进相同。</summary>
+        const float InspectorFoldoutPad = 15f;
+
         static readonly GUIContent CollapseContent = new GUIContent("▼", "收起格子详情");
         static readonly GUIContent ExpandContent = new GUIContent("▶", "展开格子详情");
         static readonly GUIContent CreateContent = new GUIContent("创建此格");
@@ -45,6 +48,7 @@ namespace Framework.Editor
         float _savedLabelWidth;
         float _savedFieldWidth;
         bool _detailLayoutPushed;
+        bool _inspectorInset;
 
         public ITableDetailPropertySource Properties { get; set; }
 
@@ -76,7 +80,9 @@ namespace Framework.Editor
         public void DrawBeside(TableContext context, bool expand, float width)
         {
             _deferred = null;
-            _panelWidth = width;
+            _inspectorInset = !expand;
+            float layoutWidth = DetailLayoutWidth(width);
+            _panelWidth = layoutWidth;
             int indent = EditorGUI.indentLevel;
             EditorGUI.indentLevel = 0;
             try
@@ -92,7 +98,7 @@ namespace Framework.Editor
                 }
                 else
                 {
-                    PushDetailLayoutWidths(width, expand);
+                    PushDetailLayoutWidths(layoutWidth, expand);
                     EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.Width(width), GUILayout.MaxWidth(width), GUILayout.ExpandHeight(expand));
                     DrawHeader(context);
                     if (expand)
@@ -108,19 +114,22 @@ namespace Framework.Editor
             {
                 PopDetailLayoutWidths();
                 EditorGUI.indentLevel = indent;
+                _inspectorInset = false;
             }
         }
 
         /// <summary>窄屏时铺满宽度，跟着内容增高，不占表格的纵向剩余空间。</summary>
-        public void DrawBelow(TableContext context, float width)
+        public void DrawBelow(TableContext context, float width, bool expand)
         {
             _deferred = null;
-            _panelWidth = width;
+            _inspectorInset = !expand;
+            float layoutWidth = DetailLayoutWidth(width);
+            _panelWidth = layoutWidth;
             int indent = EditorGUI.indentLevel;
             EditorGUI.indentLevel = 0;
             try
             {
-                PushDetailLayoutWidths(width, false);
+                PushDetailLayoutWidths(layoutWidth, false);
                 EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.ExpandWidth(true));
                 DrawHeader(context);
                 if (_expanded)
@@ -131,7 +140,15 @@ namespace Framework.Editor
             {
                 PopDetailLayoutWidths();
                 EditorGUI.indentLevel = indent;
+                _inspectorInset = false;
             }
+        }
+
+        float DetailLayoutWidth(float width)
+        {
+            if (!_inspectorInset)
+                return width;
+            return Mathf.Max(1f, width - InspectorFoldoutPad);
         }
 
         /// <summary>
@@ -194,6 +211,29 @@ namespace Framework.Editor
 
         void DrawBody(TableContext context)
         {
+            if (_inspectorInset)
+            {
+                EditorGUILayout.BeginHorizontal();
+                GUILayout.Space(InspectorFoldoutPad);
+                EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true));
+            }
+
+            try
+            {
+                DrawBodyContent(context);
+            }
+            finally
+            {
+                if (_inspectorInset)
+                {
+                    EditorGUILayout.EndVertical();
+                    EditorGUILayout.EndHorizontal();
+                }
+            }
+        }
+
+        void DrawBodyContent(TableContext context)
+        {
             PrepareDetail(context);
             TableSelection selection = context != null ? context.Selection : null;
             int row = selection != null ? selection.FocusRow : -1;
@@ -206,7 +246,11 @@ namespace Framework.Editor
 
             string selectionLabel = selection.FormatSelectionLabel();
             if (string.IsNullOrEmpty(selectionLabel))
-                selectionLabel = "行 " + (row + 1) + "    列 " + (column + 1);
+            {
+                string rowTitle = context.View != null ? context.View.RowAxisTitle : "行";
+                string columnTitle = context.View != null ? context.View.ColumnAxisTitle : "列";
+                selectionLabel = rowTitle + " " + (row + 1) + "    " + columnTitle + " " + (column + 1);
+            }
             EditorGUILayout.LabelField(selectionLabel, EditorStyles.miniBoldLabel);
             if (context.Model != null && selection.HasUnboundedMarks &&
                 selection.CountExistingSelected(context.Model, TableSelection.BulkEditLimit + 1) > TableSelection.BulkEditLimit)

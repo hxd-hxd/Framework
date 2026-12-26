@@ -39,6 +39,7 @@ namespace Framework.Editor
         public virtual bool CanDeleteRow => true;
         public virtual bool CanMoveRow => true;
         public virtual bool CanDuplicateRow => true;
+        public virtual bool CanDuplicateColumn => true;
         public virtual bool CanInsertColumn => true;
         public virtual bool CanDeleteColumn => true;
         public virtual bool CanMoveColumn => true;
@@ -70,6 +71,8 @@ namespace Framework.Editor
         public void MoveRow(int from, int to) => Edit(() => TableStructureOps.MoveRow(_table, TableEditorIndex.ToKey(from), TableEditorIndex.ToKey(to)));
 
         public void DuplicateRow(int row) => Edit(() => TableStructureOps.DuplicateRow(_table, TableEditorIndex.ToKey(row)));
+
+        public void DuplicateColumn(int column) => Edit(() => TableStructureOps.DuplicateColumn(_table, TableEditorIndex.ToKey(column)));
 
         public void InsertColumn(int index) => Edit(() => TableStructureOps.InsertColumn(_table, TableEditorIndex.ToKey(index)));
 

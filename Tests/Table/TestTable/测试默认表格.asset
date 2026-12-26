@@ -60,7 +60,7 @@ MonoBehaviour:
           - _key: 2
             _value: 
           - _key: 4
-            _value: 
+            _value: 6
           _comparerClassName: 
     - _key: 10
       _value:
@@ -68,6 +68,151 @@ MonoBehaviour:
           _entries:
           - _key: 1
             _value: 
+          - _key: 3
+            _value: 6
+          - _key: 4
+            _value: 6
+          - _key: 5
+            _value: 6
+          - _key: 6
+            _value: 6
+          - _key: 7
+            _value: 6
+          _comparerClassName: 
+    - _key: 7
+      _value:
+        value:
+          _entries:
+          - _key: 3
+            _value: 6
+          - _key: 4
+            _value: 6
+          - _key: 5
+            _value: 6
+          - _key: 6
+            _value: 6
+          - _key: 7
+            _value: 6
+          _comparerClassName: 
+    - _key: 8
+      _value:
+        value:
+          _entries:
+          - _key: 3
+            _value: 6
+          - _key: 4
+            _value: 6
+          - _key: 5
+            _value: 6
+          - _key: 6
+            _value: 6
+          - _key: 7
+            _value: 6
+          _comparerClassName: 
+    - _key: 9
+      _value:
+        value:
+          _entries:
+          - _key: 3
+            _value: 6
+          - _key: 4
+            _value: 6
+          - _key: 5
+            _value: 6
+          - _key: 6
+            _value: 6
+          - _key: 7
+            _value: 6
+          _comparerClassName: 
+    - _key: 11
+      _value:
+        value:
+          _entries:
+          - _key: 3
+            _value: 6
+          - _key: 4
+            _value: 6
+          - _key: 5
+            _value: 6
+          - _key: 6
+            _value: 6
+          - _key: 7
+            _value: 6
+          _comparerClassName: 
+    - _key: 12
+      _value:
+        value:
+          _entries:
+          - _key: 3
+            _value: 6
+          - _key: 4
+            _value: 6
+          - _key: 5
+            _value: 6
+          - _key: 6
+            _value: 6
+          - _key: 7
+            _value: 6
+          _comparerClassName: 
+    - _key: 13
+      _value:
+        value:
+          _entries:
+          - _key: 3
+            _value: 6
+          - _key: 4
+            _value: 6
+          - _key: 5
+            _value: 6
+          - _key: 6
+            _value: 6
+          - _key: 7
+            _value: 6
+          _comparerClassName: 
+    - _key: 14
+      _value:
+        value:
+          _entries:
+          - _key: 3
+            _value: 6
+          - _key: 4
+            _value: 6
+          - _key: 5
+            _value: 6
+          - _key: 6
+            _value: 6
+          - _key: 7
+            _value: 6
+          _comparerClassName: 
+    - _key: 15
+      _value:
+        value:
+          _entries:
+          - _key: 3
+            _value: 6
+          - _key: 4
+            _value: 6
+          - _key: 5
+            _value: 6
+          - _key: 6
+            _value: 6
+          - _key: 7
+            _value: 6
+          _comparerClassName: 
+    - _key: 16
+      _value:
+        value:
+          _entries:
+          - _key: 3
+            _value: 6
+          - _key: 4
+            _value: 6
+          - _key: 5
+            _value: 6
+          - _key: 6
+            _value: 6
+          - _key: 7
+            _value: 6
           _comparerClassName: 
     _comparerClassName: 
 --- !u!114 &1986227602225722616
@@ -85,10 +230,11 @@ MonoBehaviour:
   settingsData:
     _tableDetailViewOpen: 1
     _tableDetailViewWidth: 200
-    _alwaysShowFields: 1
+    _alwaysShowFields: 0
     _forceDefaultRowHeight: 0
+    _showFieldNamesInCell: 0
     _defaultRowHight: 23
-    _defaultColumnWidth: 120
+    _defaultColumnWidth: 80
     _rowsHight:
       _entries: []
       _comparerClassName: 

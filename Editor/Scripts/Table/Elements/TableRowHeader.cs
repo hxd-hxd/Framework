@@ -7,8 +7,9 @@ namespace Framework.Editor
     /// 行头居中显示「行 N」和选中底色。数据行在右上角放删除。
     /// 行高不够时不画这个按钮，删除仍在工具栏和右键菜单里。
     /// 整列宽度由 <see cref="PreferredWidth"/> 按标题和左右附属区申报。子类增加内容时，覆盖宽度和左右占位，绘制与测量保持一致。
+    /// 这是左侧第一条固定列，列头带交给角落全选。
     /// </summary>
-    public class TableRowHeader
+    public class TableRowHeader : TableFixedColumn
     {
         static readonly GUIContent Tooltip = new GUIContent(string.Empty, "选中整行。按住拖动可连续选中，按住 Shift 扩选，按住 Ctrl 追加");
         static readonly GUIContent DeleteContent = new GUIContent("×", "删除此行");
@@ -19,12 +20,17 @@ namespace Framework.Editor
         const float AccessoryGap = 3f;
         GUIStyle _style;
 
+        public override bool UsesCornerHeader
+        {
+            get { return true; }
+        }
+
         /// <summary>
         /// 整列行头需要的宽度。外壳在布局前调用一次，用返回值作为冻结行头列宽。
         /// 默认按最大行号的标题，加上 <see cref="LeftAccessoryWidth"/> 和 <see cref="RightAccessoryWidth"/>。
         /// 子类加了内容后覆盖此方法，或覆盖左右占位，把新增宽度算进去。不要按当前矩形反推，也不要只按可见行计算。
         /// </summary>
-        public virtual float PreferredWidth(ITableModel model, int viewRowCount)
+        public override float PreferredWidth(ITableModel model, int viewRowCount)
         {
             float title = MeasureTitleWidth(viewRowCount);
             float width = LeftAccessoryWidth(model, viewRowCount) + title + RightAccessoryWidth(model, viewRowCount);
@@ -50,7 +56,7 @@ namespace Framework.Editor
             return LabelPad;
         }
 
-        public virtual bool BlocksSelection(TableContext context)
+        public override bool BlocksSelection(TableContext context)
         {
             UnityEngine.Event current = UnityEngine.Event.current;
             if (current == null || !ShowsDelete(context))
@@ -58,12 +64,12 @@ namespace Framework.Editor
             return DeleteButton(context.Rect).Contains(current.mousePosition);
         }
 
-        public virtual bool PopulateMenu(GenericMenu menu, TableContext context)
+        public override bool PopulateMenu(GenericMenu menu, TableContext context)
         {
             return false;
         }
 
-        public virtual void OnGUI(TableContext context)
+        public override void OnGUI(TableContext context)
         {
             Rect rect = context.Rect;
             HeaderMark mark = context.Selection != null ? context.Selection.RowMark(context.Row) : HeaderMark.None;
@@ -74,7 +80,7 @@ namespace Framework.Editor
             float left = LeftAccessoryWidth(model, viewRowCount);
             float right = RightAccessoryWidth(model, viewRowCount);
             Rect label = new Rect(rect.x + left, rect.y, Mathf.Max(0f, rect.width - left - right), rect.height);
-            GUI.Label(label, new GUIContent("行 " + (context.Row + 1), Tooltip.tooltip), Style());
+            GUI.Label(label, new GUIContent(AxisTitle(context) + " " + (context.Row + 1), Tooltip.tooltip), Style());
 
             if (!ShowsDelete(context))
                 return;
@@ -86,7 +92,18 @@ namespace Framework.Editor
         float MeasureTitleWidth(int viewRowCount)
         {
             int number = viewRowCount < 1 ? 1 : viewRowCount;
-            return Mathf.Ceil(Style().CalcSize(new GUIContent("行 " + number)).x);
+            string title = string.IsNullOrEmpty(AxisTitleText) ? "行" : AxisTitleText;
+            return Mathf.Ceil(Style().CalcSize(new GUIContent(title + " " + number)).x);
+        }
+
+        /// <summary>行头标题前缀。互换后由外壳改成“列”。</summary>
+        public string AxisTitleText { get; set; }
+
+        static string AxisTitle(TableContext context)
+        {
+            if (context != null && context.View != null && !string.IsNullOrEmpty(context.View.RowAxisTitle))
+                return context.View.RowAxisTitle;
+            return "行";
         }
 
         static bool ShowsDelete(TableContext context)

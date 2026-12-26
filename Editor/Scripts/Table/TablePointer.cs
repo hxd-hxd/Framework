@@ -53,6 +53,7 @@ namespace Framework.Editor
         public Rect ColumnHeaderView;
         public Rect RowToolView;
         public Rect RowHeaderView;
+        public Rect FixedColumnsView;
         public Rect HeaderBandRect;
         public Rect RowSlotRect;
         public Rect ScrollViewport;
@@ -129,7 +130,9 @@ namespace Framework.Editor
 
             if (ContainsRowChrome(mouse))
             {
-                float originY = RowToolView.Contains(mouse) ? RowToolView.y : RowHeaderView.y;
+                float originY = RowToolView.Contains(mouse)
+                    ? RowToolView.y
+                    : (FixedColumnsView.height > 1f ? FixedColumnsView.y : RowHeaderView.y);
                 nextRow = HitIndex(mouse.y - originY + scroll.y, rowCount, false);
             }
 
@@ -516,6 +519,8 @@ namespace Framework.Editor
         bool ContainsRowChrome(Vector2 mouse)
         {
             if (RowToolView.height > 1f && RowToolView.Contains(mouse))
+                return true;
+            if (FixedColumnsView.height > 1f && FixedColumnsView.Contains(mouse))
                 return true;
             return RowHeaderView.height > 1f && RowHeaderView.Contains(mouse);
         }

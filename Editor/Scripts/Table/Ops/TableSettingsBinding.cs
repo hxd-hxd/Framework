@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace Framework.Editor
 {
-    /// <summary>把行高、列宽、详情开关、详情栏宽度、始终显示输入框和强制默认行高写进表格设置。键与表格一致，从 1 开始。</summary>
+    /// <summary>把行高、列宽、详情开关、详情栏宽度、始终显示输入框、强制默认行高、单元格字段名开关和行列互换写进表格设置。键与表格一致，从 1 开始。</summary>
     public sealed class TableSettingsBinding
     {
         readonly Dictionary<int, float> _rows = new Dictionary<int, float>();
@@ -17,6 +17,8 @@ namespace Framework.Editor
         bool _detailOpen;
         bool _alwaysShowFields;
         bool _forceDefaultRowHeight;
+        bool _showFieldNamesInCell;
+        bool _swapRowColumn;
 
         public void Load(TableAssetBase table, TableView view, TableMetrics metrics, TableDetailView detail, TableCellView cell, int rowCount, int columnCount)
         {
@@ -35,16 +37,30 @@ namespace Framework.Editor
                     metrics.ClearSettingsDefaults();
                     _alwaysShowFields = false;
                     _forceDefaultRowHeight = false;
+                    _showFieldNamesInCell = false;
+                    _swapRowColumn = false;
                     if (cell != null)
                     {
                         cell.AlwaysShowFields = false;
                         cell.ForceDefaultRowHeight = false;
                     }
 
+                    if (view != null)
+                    {
+                        view.ShowFieldNamesInCell = false;
+                        view.SwapRowColumn = false;
+                    }
+
                     RestoreDetailWidth(view, TableView.DetailDefaultWidth);
                 }
 
                 return;
+            }
+
+            if (!sameAsset && view != null)
+            {
+                _swapRowColumn = data.swapRowColumn;
+                view.SwapRowColumn = _swapRowColumn;
             }
 
             if (sameAsset && !SettingsChanged(data))
@@ -71,6 +87,14 @@ namespace Framework.Editor
             _forceDefaultRowHeight = data.forceDefaultRowHeight;
             if (cell != null)
                 cell.ForceDefaultRowHeight = _forceDefaultRowHeight;
+
+            _showFieldNamesInCell = data.showFieldNamesInCell;
+            if (view != null)
+                view.ShowFieldNamesInCell = _showFieldNamesInCell;
+
+            _swapRowColumn = data.swapRowColumn;
+            if (view != null)
+                view.SwapRowColumn = _swapRowColumn;
         }
 
         public void Save(TableAssetBase table, TableView view, TableMetrics metrics, TableDetailView detail, TableCellView cell, int rowCount, int columnCount)
@@ -100,8 +124,10 @@ namespace Framework.Editor
                 changed = true;
             }
 
-            changed |= StoreExclusive(data.rowsHight, rowCount, metrics.TryGetExclusiveRowHeight);
-            changed |= StoreExclusive(data.columnsWidth, columnCount, metrics.TryGetExclusiveColumnWidth);
+            int exclusiveRows = Mathf.Max(rowCount, metrics.ExclusiveRowCapacity);
+            int exclusiveColumns = Mathf.Max(columnCount, metrics.ExclusiveColumnCapacity);
+            changed |= StoreExclusive(data.rowsHight, exclusiveRows, metrics.TryGetExclusiveRowHeight);
+            changed |= StoreExclusive(data.columnsWidth, exclusiveColumns, metrics.TryGetExclusiveColumnWidth);
 
             if (detail != null && _detailOpen != detail.Expanded)
             {
@@ -131,7 +157,23 @@ namespace Framework.Editor
                 changed = true;
             }
 
+            if (view != null && _showFieldNamesInCell != view.ShowFieldNamesInCell)
+            {
+                _showFieldNamesInCell = view.ShowFieldNamesInCell;
+                data.showFieldNamesInCell = _showFieldNamesInCell;
+                changed = true;
+            }
+
+            if (view != null && _swapRowColumn != view.SwapRowColumn)
+            {
+                _swapRowColumn = view.SwapRowColumn;
+                data.swapRowColumn = _swapRowColumn;
+                changed = true;
+            }
+
             Remember(data);
+
+            settings.FlushSizeMaps();
             if (!changed)
                 return;
             EditorUtility.SetDirty(settings);
@@ -205,7 +247,14 @@ namespace Framework.Editor
             var stale = new List<int>();
             foreach (KeyValuePair<int, float> pair in values)
             {
-                if (!keep.Contains(pair.Key))
+                int index = TableEditorIndex.ToIndex(pair.Key);
+                if (index < 0)
+                {
+                    stale.Add(pair.Key);
+                    continue;
+                }
+
+                if (index >= count || !keep.Contains(pair.Key))
                     stale.Add(pair.Key);
             }
 

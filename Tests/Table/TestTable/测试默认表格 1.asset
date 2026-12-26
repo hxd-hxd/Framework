@@ -81,12 +81,13 @@ MonoBehaviour:
   m_Name: "\u8BBE\u7F6E"
   m_EditorClassIdentifier: 
   settingsData:
-    _tableDetailViewOpen: 1
+    _tableDetailViewOpen: 0
     _tableDetailViewWidth: 200
     _alwaysShowFields: 1
     _forceDefaultRowHeight: 0
+    _showFieldNamesInCell: 0
     _defaultRowHight: 23
-    _defaultColumnWidth: 120
+    _defaultColumnWidth: 80
     _rowsHight:
       _entries: []
       _comparerClassName: 

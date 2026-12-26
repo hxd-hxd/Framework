@@ -30,7 +30,8 @@ namespace Framework.Editor
             EditorGUI.DrawRect(rect, TableChrome.HeaderMarkColor(mark));
 
             bool showDelete = ShowsDelete(context);
-            GUIContent content = new GUIContent("列 " + (context.Column + 1), Tooltip.tooltip);
+            string axis = context.View != null ? context.View.ColumnAxisTitle : "列";
+            GUIContent content = new GUIContent(axis + " " + (context.Column + 1), Tooltip.tooltip);
             Rect label = rect;
             if (showDelete)
             {

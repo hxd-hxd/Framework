@@ -8,7 +8,8 @@ namespace Framework.Editor
     /// <summary>
     /// 默认表格界面。检视面板和独立窗口共用，不区分具体存储。
     /// 按序列化顺序画资产字段，遇到表格数据换成表格。
-    /// Ctrl+C、Ctrl+V 复制粘贴整格，虚格也可以粘贴。在属性上右键可直接复制、粘贴该属性，格子和详情都适用。
+    /// Ctrl+C 只复制焦点格。只选中 1 格时 Ctrl+V 粘贴焦点格，虚格也可以粘贴。多选时 Ctrl+V 把这一份剪贴板写到全部选中格。
+    /// 在属性上右键可直接复制、粘贴该属性，格子和详情都适用。
     /// 复制写入 Unity 剪贴板，可以和检视面板自带的复制、粘贴互相使用。详情栏字段有焦点时，Ctrl+C、Ctrl+V 交给 Unity 处理。
     /// </summary>
     public sealed class TableAssetEditorView
@@ -16,6 +17,7 @@ namespace Framework.Editor
         readonly TableView _table = new TableView();
         readonly TableSettingsBinding _settings = new TableSettingsBinding();
         TableAssetTableModel _model;
+        TableDisplayModel _display;
         int _targetId;
 
         public bool PointerOverHeaders => _table.PointerOverHeaders;
@@ -62,12 +64,13 @@ namespace Framework.Editor
 
             _targetId = id;
             _model = TableAssetTableModel.Create(table, serializedObject);
-            SerializedTableClipboard clipboard = new SerializedTableClipboard(_model, _table.Selection);
-            _table.Model = _model;
-            _table.Cell = new TableAssetCellView(_model, clipboard);
+            _display = new TableDisplayModel(_model);
+            SerializedTableClipboard clipboard = new SerializedTableClipboard(_display, _table.Selection);
+            _table.Model = _display;
+            _table.Cell = new TableAssetCellView(_display, clipboard);
             _table.Clipboard = clipboard;
             _table.Transfer = clipboard;
-            _table.Detail = new TableAssetDetailView(_model, clipboard);
+            _table.Detail = new TableAssetDetailView(_display, clipboard);
             _table.ClearSelection();
         }
 

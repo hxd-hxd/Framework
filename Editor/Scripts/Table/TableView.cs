@@ -8,10 +8,10 @@ namespace Framework.Editor
     /// <summary>
     /// 通用表格外壳。负责冻结区、滚动、网格线、详情栏布局，以及把各部件拼起来。
     /// 不认识 SerializedProperty，也不画字段。单元格内容由 <see cref="TableCellView"/> 提供。
-    /// 列号行固定在上方，只跟横向滚动；行号列固定在左侧，只跟纵向滚动。
+    /// 列号行固定在上方，只跟横向滚动。左侧固定列贴在数据区左边，只跟纵向滚动。
     /// 数据范围之外仍画出虚格，铺满滚动区域，并至少多留一行、一列。滚到下边缘或右边缘时再追加约一屏。
     /// 回到起点，或往回滚超过一条后，视口用不到的虚格收掉，只留看得到的再加一条缓冲。横轴和纵轴同一套规则。
-    /// 虚格可以选中。第一次点击只选中；再次点击已选中的焦点虚格才创建。复制、清空和删除只作用于已有实格。粘贴整格时，虚格会先创建再写入。
+    /// 虚格可以选中。第一次点击只选中；再次点击已选中的焦点虚格才创建。复制只取焦点格，清空和删除作用于已有实格。粘贴整格时，虚格会先创建再写入。只选中 1 格时粘贴焦点格；多选时把这一份剪贴板写到全部选中格。
     /// 连续选中的格子只在最外围画包围框。矩形选区可以从边框拖走：默认移动，按住 Ctrl 复制；目标已有数据时先确认再替换。
     /// 每个表格默认带详情栏。不需要时把 <see cref="Detail"/> 设为 null。
     /// 视图宽度达到 760 时详情在右侧，否则在下方。展开且在右侧时，可拖拽分隔线改变详情宽度。
@@ -22,6 +22,7 @@ namespace Framework.Editor
 
         readonly TableContext _context = new TableContext();
         Vector2 _scroll;
+        Rect _scrollViewRect;
         bool _storeFrozenRects;
         int _viewRowCount;
         int _viewColumnCount;
@@ -50,6 +51,13 @@ namespace Framework.Editor
         Rect _bodyArea;
         readonly List<int> _selectedRows = new List<int>();
         readonly List<int> _selectedColumns = new List<int>();
+        readonly List<TableFixedColumn> _fixedColumns = new List<TableFixedColumn>(4);
+        readonly List<TableFixedColumn> _visibleFixedColumns = new List<TableFixedColumn>(4);
+        readonly List<float> _fixedColumnWidths = new List<float>(4);
+        readonly List<Rect> _fixedColumnStrips = new List<Rect>(4);
+        readonly List<Rect> _fixedColumnHeaderStrips = new List<Rect>(4);
+        readonly TableFieldNameColumn _fieldNameColumn = new TableFieldNameColumn();
+        Rect _fixedColumnsView;
 
         const float DetailSideBySideWidth = 760f;
         public const float DetailDefaultWidth = 200f;
@@ -86,7 +94,7 @@ namespace Framework.Editor
             Pointer.Repaint = repaint;
             RangeDrag.Repaint = repaint;
             Selection.Changed += HandleSelectionChanged;
-            Session.AfterMutate = ClampSelection;
+            Session.AfterMutate = AfterSessionMutate;
             Session.Repaint = repaint;
             Detail = new TableDetailView();
         }
@@ -109,6 +117,30 @@ namespace Framework.Editor
         public TableEditSession Session { get; private set; }
         public TableSelectionChrome SelectionChrome { get; set; }
         public TableRangeDrag RangeDrag { get; private set; }
+
+        /// <summary>打开后每个格子显示字段名。关闭后字段名改到左侧固定列，格子默认只显示值。</summary>
+        public bool ShowFieldNamesInCell { get; set; }
+
+        bool _swapRowColumn;
+
+        /// <summary>打开后行显示成列、列显示成行。只改列表映射，不改资产里的行列数据。</summary>
+        public bool SwapRowColumn
+        {
+            get { return _swapRowColumn; }
+            set { SetSwapRowColumn(value); }
+        }
+
+        /// <summary>左侧行头当前使用的轴名称。互换后显示“列”。</summary>
+        public string RowAxisTitle
+        {
+            get { return _swapRowColumn ? "列" : "行"; }
+        }
+
+        /// <summary>上方列头当前使用的轴名称。互换后显示“行”。</summary>
+        public string ColumnAxisTitle
+        {
+            get { return _swapRowColumn ? "行" : "列"; }
+        }
 
         /// <summary>右侧详情栏宽度。绘制时仍按当前窗口夹到最小宽度和上限之间。</summary>
         public float DetailWidth
@@ -175,6 +207,7 @@ namespace Framework.Editor
         public void ClearSelection()
         {
             _scroll = Vector2.zero;
+            _scrollViewRect = default(Rect);
             _rowExtent = 0;
             _columnExtent = 0;
             _rowExtendScroll = -1f;
@@ -205,6 +238,7 @@ namespace Framework.Editor
                 ColumnHeader = new TableColumnHeader();
             if (RowHeader == null)
                 RowHeader = new TableRowHeader();
+            EnsureFixedColumns();
             if (CornerHeader == null)
                 CornerHeader = new TableCornerHeader();
             if (ColumnTool == null)
@@ -214,6 +248,7 @@ namespace Framework.Editor
             if (Toolbar == null)
                 Toolbar = new TableToolbar();
 
+            SyncDisplaySwap();
             Cell.SyncContent(_contentGeneration);
             if (Cell.DeclaresContentRowHeight)
                 Metrics.SetDeclaredRowHeight(Cell.PreferredRowHeight, Cell.ContentRowHeightAsFloor);
@@ -227,9 +262,37 @@ namespace Framework.Editor
             Metrics.EnsureColumns(Model.ColumnCount);
             Metrics.EnsureRows(Model.RowCount);
             RefreshHoleOnlyRows();
-            Metrics.SetRowHeaderWidth(RowHeader.PreferredWidth(Model, _viewRowCount));
+            if (RowHeader != null)
+                RowHeader.AxisTitleText = RowAxisTitle;
+            ApplyFixedColumnWidths();
             BindContext(viewWidth);
             DrawArranged(viewWidth, expand);
+        }
+
+        /// <summary>按当前可见固定列申报宽度。行头始终占第一条。</summary>
+        void EnsureFixedColumns()
+        {
+            _fixedColumns.Clear();
+            if (RowHeader != null)
+                _fixedColumns.Add(RowHeader);
+            _fieldNameColumn.Bind(this);
+            _fixedColumns.Add(_fieldNameColumn);
+        }
+
+        void ApplyFixedColumnWidths()
+        {
+            _visibleFixedColumns.Clear();
+            _fixedColumnWidths.Clear();
+            for (int i = 0; i < _fixedColumns.Count; i++)
+            {
+                TableFixedColumn column = _fixedColumns[i];
+                if (column == null || !column.Visible)
+                    continue;
+                _visibleFixedColumns.Add(column);
+                _fixedColumnWidths.Add(column.PreferredWidth(Model, _viewRowCount));
+            }
+
+            Metrics.SetFixedColumnWidths(_fixedColumnWidths);
         }
 
         public void AddRow()
@@ -294,7 +357,7 @@ namespace Framework.Editor
         {
             Mutate(undoName, defer, () =>
             {
-                if (Model == null || !Model.CanInsertColumn || Model.RowCount == 0)
+                if (Model == null || !Model.CanInsertColumn)
                     return;
                 if (index < 0)
                     index = 0;
@@ -457,15 +520,23 @@ namespace Framework.Editor
 
         void ApplyRangeDrop(TableRangeDrag.Drop drop)
         {
-            if (Model == null || Transfer == null || Selection == null)
+            if (Model == null || Transfer == null || Selection == null || Session == null)
                 return;
 
-            if (DestHasForeignData(drop) &&
-                !EditorUtility.DisplayDialog("替换格子", "此处已有数据，是否替换它？", "确定", "取消"))
-                return;
+            SerializedObject serializedObject = Session.SerializedObject;
+            if (serializedObject != null && serializedObject.targetObject != null)
+                serializedObject.ApplyModifiedProperties();
 
             string undoName = drop.Copy ? "复制格子" : "移动格子";
-            Mutate(undoName, false, () => ApplyRangeDropNow(drop));
+            Session.Defer(undoName, () =>
+            {
+                if (Model == null || Transfer == null || Selection == null)
+                    return;
+                if (DestHasForeignData(drop) &&
+                    !EditorUtility.DisplayDialog("替换格子", "此处已有数据，是否替换它？", "确定", "取消"))
+                    return;
+                ApplyRangeDropNow(drop);
+            });
         }
 
         bool DestHasForeignData(TableRangeDrag.Drop drop)
@@ -515,7 +586,8 @@ namespace Framework.Editor
                     int destRow = drop.DestRowMin + r;
                     int destColumn = drop.DestColumnMin + c;
                     int index = r * columns + c;
-                    WriteDroppedCell(destRow, destColumn, hadCell[index], snapshots[index]);
+                    if (hadCell[index] && !Model.HasCell(destRow, destColumn) && Model.CanCreateCell)
+                        Model.CreateCell(destRow, destColumn);
                 }
             }
 
@@ -535,6 +607,33 @@ namespace Framework.Editor
                 }
             }
 
+            for (int r = 0; r < rows; r++)
+            {
+                for (int c = 0; c < columns; c++)
+                {
+                    int destRow = drop.DestRowMin + r;
+                    int destColumn = drop.DestColumnMin + c;
+                    int index = r * columns + c;
+                    if (!hadCell[index])
+                        ClearDroppedSource(destRow, destColumn);
+                }
+            }
+
+            if (Session != null && Session.SerializedObject != null)
+                Session.SerializedObject.Update();
+
+            for (int r = 0; r < rows; r++)
+            {
+                for (int c = 0; c < columns; c++)
+                {
+                    int destRow = drop.DestRowMin + r;
+                    int destColumn = drop.DestColumnMin + c;
+                    int index = r * columns + c;
+                    if (hadCell[index] && snapshots[index] != null && Model.HasCell(destRow, destColumn))
+                        Transfer.Apply(destRow, destColumn, snapshots[index]);
+                }
+            }
+
             Selection.SelectRange(
                 drop.DestRowMin,
                 drop.DestColumnMin,
@@ -543,25 +642,6 @@ namespace Framework.Editor
                 drop.FocusRow,
                 drop.FocusColumn);
             NotifyContentChanged();
-        }
-
-        void WriteDroppedCell(int row, int column, bool sourceHadCell, object snapshot)
-        {
-            if (sourceHadCell)
-            {
-                if (!Model.HasCell(row, column))
-                {
-                    if (!Model.CanCreateCell)
-                        return;
-                    Model.CreateCell(row, column);
-                }
-
-                if (Model.HasCell(row, column) && snapshot != null)
-                    Transfer.Apply(row, column, snapshot);
-                return;
-            }
-
-            ClearDroppedSource(row, column);
         }
 
         void ClearDroppedSource(int row, int column)
@@ -623,9 +703,54 @@ namespace Framework.Editor
                 Session.Repaint = Repaint;
         }
 
+        void AfterSessionMutate()
+        {
+            ClampSelection();
+            // 粘贴、清空这类延后写入发生在绘制之后。窗口末尾的 Apply 这时已经看不到改动，必须主动让只读格子的显示缓存失效。
+            NotifyContentChanged();
+        }
+
         void ClampSelection()
         {
             Selection.Clamp(ViewRowCountNow(), ViewColumnCountNow());
+        }
+
+        void SetSwapRowColumn(bool swap)
+        {
+            if (_swapRowColumn == swap)
+                return;
+
+            // 工具栏在网格前面绘制。这一帧先记下开关，下一帧再改映射，避免同一帧里行列数量对不上。
+            _swapRowColumn = swap;
+            if (Selection != null)
+                Selection.Clear();
+
+            _viewRowCount = 0;
+            _viewColumnCount = 0;
+            _rowExtent = 0;
+            _columnExtent = 0;
+            _visibleRangeReady = false;
+
+            NotifyContentChanged();
+            if (Repaint != null)
+                Repaint();
+        }
+
+        void SyncDisplaySwap()
+        {
+            TableDisplayModel display = Model as TableDisplayModel;
+            if (display != null)
+                display.Swapped = _swapRowColumn;
+            if (Selection != null)
+                Selection.SwapRowColumn = _swapRowColumn;
+        }
+
+        ITablePadRows PadRowsSource()
+        {
+            TableDisplayModel display = Model as TableDisplayModel;
+            if (display != null)
+                return display.Source as ITablePadRows;
+            return Model as ITablePadRows;
         }
 
         int ViewRowCountNow()
@@ -855,6 +980,10 @@ namespace Framework.Editor
                 ? GUILayoutUtility.GetRect(Metrics.FrozenWidth, Metrics.FrozenWidth, 60f, 100000f, GUILayout.ExpandHeight(true))
                 : GUILayoutUtility.GetRect(Metrics.FrozenWidth, scrollHeight, GUILayout.Width(Metrics.FrozenWidth), GUILayout.Height(scrollHeight));
 
+            // IMGUI 滚动条不区分左右键。横条、竖条上的右键必须在 BeginScrollView 之前吃掉，否则会被当成左键拖动或翻页。
+            if (_scrollViewRect.width > 2f && _scrollViewRect.height > 2f)
+                HandleScrollbarMenu(_scrollViewRect, rowCount, columnCount);
+
             if (expand)
             {
                 _scroll = GUILayout.BeginScrollView(
@@ -891,9 +1020,17 @@ namespace Framework.Editor
                 haveScrollRect = scrollRect.width > 2f && scrollRect.height > 2f;
                 if (haveScrollRect)
                 {
+                    _scrollViewRect = scrollRect;
                     Pointer.ScrollViewport = scrollRect;
                     NoteViewport(scrollRect, rowCount, columnCount);
+                    HandleCornerMenu(scrollRect, rowCount, columnCount);
                 }
+            }
+            else if (UnityEngine.Event.current.type == UnityEngine.EventType.Layout)
+            {
+                Rect layoutRect = GUILayoutUtility.GetLastRect();
+                if (layoutRect.width > 2f && layoutRect.height > 2f)
+                    _scrollViewRect = layoutRect;
             }
 
             EditorGUILayout.EndHorizontal();
@@ -1177,21 +1314,18 @@ namespace Framework.Editor
             float rowToolWidth = TableMetrics.GridLine + TableMetrics.ToolSize;
             Rect columnToolView = new Rect(scrollSlot.x, headerBand.y, clientWidth, toolBand);
             Rect columnView = new Rect(scrollSlot.x, nameBandY, clientWidth, nameBandHeight);
-            float rowNameX = rowSlot.x + rowToolWidth;
-            float rowNameWidth = columnView.x > rowNameX
-                ? columnView.x - rowNameX
-                : TableMetrics.GridLine + Metrics.CurrentRowHeaderWidth + TableMetrics.GridLine;
             Rect rowToolView = new Rect(rowSlot.x, scrollSlot.y, rowToolWidth, clientHeight);
-            Rect rowView = new Rect(rowNameX, scrollSlot.y, rowNameWidth, clientHeight);
             Rect toolCorner = new Rect(rowSlot.x, headerBand.y, rowToolWidth, toolBand);
-            Rect columnHead = new Rect(rowNameX, headerBand.y, rowNameWidth, toolBand);
             Rect rowHead = new Rect(rowSlot.x, nameBandY, rowToolWidth, nameBandHeight);
-            Rect nameCorner = new Rect(rowNameX, nameBandY, rowNameWidth, nameBandHeight);
+            LayoutFixedColumnRects(rowSlot, headerBand, scrollSlot, clientHeight, toolBand, nameBandY, nameBandHeight);
+            Rect rowView = FindRowHeaderStrip();
+            Rect fixedView = _fixedColumnsView.width > 1f ? _fixedColumnsView : rowView;
             _storeFrozenRects = live;
             if (live)
             {
                 Pointer.ColumnHeaderView = columnView;
                 Pointer.RowHeaderView = rowView;
+                Pointer.FixedColumnsView = fixedView;
                 Pointer.ColumnToolView = columnToolView;
                 Pointer.RowToolView = rowToolView;
                 Pointer.HeaderBandRect = headerBand;
@@ -1201,15 +1335,15 @@ namespace Framework.Editor
             float extraWidth = headerBand.xMax - columnView.xMax;
             if (extraWidth > 0.5f)
                 EditorGUI.DrawRect(new Rect(columnView.xMax, headerBand.y, extraWidth, headerBand.height), TableChrome.HeaderColor());
-            float extraHeight = rowSlot.yMax - rowView.yMax;
+            float extraHeight = rowSlot.yMax - fixedView.yMax;
             if (extraHeight > 0.5f)
             {
                 EditorGUI.DrawRect(
-                    new Rect(rowSlot.x, rowView.yMax, Mathf.Max(rowSlot.width, rowView.xMax - rowSlot.x), extraHeight),
+                    new Rect(rowSlot.x, fixedView.yMax, Mathf.Max(rowSlot.width, fixedView.xMax - rowSlot.x), extraHeight),
                     TableChrome.HeaderColor());
             }
 
-            DrawFrozenCorner(toolCorner, columnHead, rowHead, nameCorner);
+            DrawFrozenFixedHeaders(toolCorner, rowHead);
             float scrollX = Mathf.Round(_scroll.x);
             float scrollY = Mathf.Round(_scroll.y);
 
@@ -1243,27 +1377,100 @@ namespace Framework.Editor
                 GUI.EndGroup();
             }
 
-            GUI.BeginGroup(rowView);
-            try
+            for (int i = 0; i < _visibleFixedColumns.Count; i++)
             {
-                DrawRowHeaderStrip(rowCount, scrollY, rowView.width);
-            }
-            finally
-            {
-                GUI.EndGroup();
+                Rect strip = _fixedColumnStrips[i];
+                GUI.BeginGroup(strip);
+                try
+                {
+                    DrawFixedColumnStrip(_visibleFixedColumns[i], i, rowCount, scrollY, strip.width);
+                }
+                finally
+                {
+                    GUI.EndGroup();
+                }
             }
 
-            DrawInsertDividerHighlight(columnView, rowView, rowCount, columnCount, scrollX, scrollY);
-            DrawHotColumnAddButtons(columnToolView, Model.ColumnCount, scrollX, Model.RowCount > 0);
+            DrawInsertDividerHighlight(columnView, fixedView, rowCount, columnCount, scrollX, scrollY);
+            DrawHotColumnAddButtons(columnToolView, Model.ColumnCount, scrollX, Model.CanInsertColumn);
             DrawHotRowAddButtons(rowToolView, Model.RowCount, scrollY);
         }
 
-        void DrawFrozenCorner(Rect toolCorner, Rect columnHead, Rect rowHead, Rect nameCorner)
+        void LayoutFixedColumnRects(
+            Rect rowSlot,
+            Rect headerBand,
+            Rect scrollSlot,
+            float clientHeight,
+            float toolBand,
+            float nameBandY,
+            float nameBandHeight)
+        {
+            _fixedColumnStrips.Clear();
+            _fixedColumnHeaderStrips.Clear();
+            float x = rowSlot.x + TableMetrics.GridLine + TableMetrics.ToolSize;
+            int count = _visibleFixedColumns.Count;
+            for (int i = 0; i < count; i++)
+            {
+                float width = Metrics.FixedColumnWidth(i);
+                float stripWidth = TableMetrics.GridLine + width + TableMetrics.GridLine;
+                _fixedColumnStrips.Add(new Rect(x, scrollSlot.y, stripWidth, clientHeight));
+                _fixedColumnHeaderStrips.Add(new Rect(x, nameBandY, stripWidth, nameBandHeight));
+                x += TableMetrics.GridLine + width;
+            }
+
+            if (count > 0)
+            {
+                Rect first = _fixedColumnStrips[0];
+                Rect last = _fixedColumnStrips[count - 1];
+                _fixedColumnsView = new Rect(first.x, first.y, last.xMax - first.x, first.height);
+            }
+            else
+                _fixedColumnsView = default(Rect);
+        }
+
+        Rect FindRowHeaderStrip()
+        {
+            for (int i = 0; i < _visibleFixedColumns.Count; i++)
+            {
+                if (_visibleFixedColumns[i] == RowHeader)
+                    return _fixedColumnStrips[i];
+            }
+
+            return _fixedColumnsView;
+        }
+
+        void DrawFrozenFixedHeaders(Rect toolCorner, Rect rowHead)
         {
             EditorGUI.DrawRect(toolCorner, TableChrome.HeaderColor());
-            EditorGUI.DrawRect(columnHead, TableChrome.HeaderColor());
             EditorGUI.DrawRect(rowHead, TableChrome.HeaderColor());
 
+            for (int i = 0; i < _visibleFixedColumns.Count; i++)
+            {
+                TableFixedColumn column = _visibleFixedColumns[i];
+                Rect headerStrip = _fixedColumnHeaderStrips[i];
+                Rect toolStrip = new Rect(headerStrip.x, toolCorner.y, headerStrip.width, toolCorner.height);
+                EditorGUI.DrawRect(toolStrip, TableChrome.HeaderColor());
+                if (column.UsesCornerHeader)
+                {
+                    DrawFrozenCorner(headerStrip);
+                    continue;
+                }
+
+                Rect inner = new Rect(
+                    headerStrip.x + TableMetrics.GridLine,
+                    headerStrip.y + TableMetrics.GridLine,
+                    Mathf.Max(0f, Metrics.FixedColumnWidth(i)),
+                    Mathf.Max(0f, headerStrip.height - TableMetrics.GridLine * 2f));
+                _context.Row = -1;
+                _context.Column = -1;
+                _context.Rect = inner.width > 1f && inner.height > 1f ? inner : headerStrip;
+                column.OnHeaderGUI(_context);
+                PaintFixedHeaderGrid(headerStrip);
+            }
+        }
+
+        void DrawFrozenCorner(Rect nameCorner)
+        {
             Rect inner = new Rect(
                 nameCorner.x + TableMetrics.GridLine,
                 nameCorner.y + TableMetrics.GridLine,
@@ -1282,6 +1489,11 @@ namespace Framework.Editor
             else
                 EditorGUI.DrawRect(nameCorner, TableChrome.HeaderColor());
 
+            PaintFixedHeaderGrid(nameCorner);
+        }
+
+        static void PaintFixedHeaderGrid(Rect nameCorner)
+        {
             EditorGUI.DrawRect(new Rect(nameCorner.x, nameCorner.y, nameCorner.width, TableMetrics.GridLine), TableChrome.GridLineColor());
             EditorGUI.DrawRect(new Rect(nameCorner.x, nameCorner.yMax - TableMetrics.GridLine, nameCorner.width, TableMetrics.GridLine), TableChrome.GridLineColor());
             EditorGUI.DrawRect(new Rect(nameCorner.x, nameCorner.y, TableMetrics.GridLine, nameCorner.height), TableChrome.GridLineColor());
@@ -1463,42 +1675,52 @@ namespace Framework.Editor
                 DrawEmphasizedDivider(emphasizedVertical, true);
         }
 
-        void DrawRowHeaderStrip(int rowCount, float scrollY, float viewWidth)
+        void DrawFixedColumnStrip(TableFixedColumn column, int visibleIndex, int rowCount, float scrollY, float viewWidth)
         {
+            if (column == null)
+                return;
+
+            bool rowHeader = column == RowHeader;
             int start = Mathf.Clamp(_visibleRowStart, 0, rowCount);
             int end = Mathf.Clamp(_visibleRowEnd, start, rowCount);
             float y = -scrollY + Metrics.RowOffset(start);
-            float right = Mathf.Max(TableMetrics.GridLine, viewWidth - TableMetrics.GridLine);
+            float contentWidth = Metrics.FixedColumnWidth(visibleIndex);
+            float right = TableMetrics.GridLine + contentWidth;
             Rect emphasizedHorizontal = default(Rect);
             bool hasEmphasizedHorizontal = false;
             for (int r = start; r < end; r++)
             {
                 float rowHeight = Metrics.RowHeight(r);
                 PaintVerticalGridLine(new Rect(0f, y, TableMetrics.GridLine, rowHeight), -1, false);
-                Rect rect = new Rect(TableMetrics.GridLine, y, Metrics.CurrentRowHeaderWidth, rowHeight);
-                if (_storeFrozenRects)
+                Rect rect = new Rect(TableMetrics.GridLine, y, contentWidth, rowHeight);
+                if (rowHeader && _storeFrozenRects)
                     Pointer.SetRowHeaderRect(r, ToFrozenSpace(Pointer.RowHeaderView, rect));
 
                 _context.Row = r;
                 _context.Column = 0;
                 _context.Rect = rect;
-                UnityEngine.Event current = UnityEngine.Event.current;
-                if (current.type == UnityEngine.EventType.MouseDown && current.button == 1 && rect.Contains(current.mousePosition))
+                if (rowHeader)
                 {
-                    ShowRowMenu(r);
-                    current.Use();
-                }
+                    UnityEngine.Event current = UnityEngine.Event.current;
+                    if (current.type == UnityEngine.EventType.MouseDown && current.button == 1 && rect.Contains(current.mousePosition))
+                    {
+                        ShowRowMenu(r);
+                        current.Use();
+                    }
 
-                bool blocked = RowHeader.BlocksSelection(_context);
-                Selection.PressRow(rect, r, blocked);
-                RowHeader.OnGUI(_context);
-                Pointer.DrawDragMarker(rect, r, false);
+                    bool blocked = column.BlocksSelection(_context);
+                    Selection.PressRow(rect, r, blocked);
+                    column.OnGUI(_context);
+                    Pointer.DrawDragMarker(rect, r, false);
+                }
+                else
+                    column.OnGUI(_context);
 
                 PaintVerticalGridLine(new Rect(right, y, TableMetrics.GridLine, rowHeight), -1, false);
                 y += rowHeight;
                 Rect line = new Rect(0f, y, viewWidth, TableMetrics.GridLine);
-                PaintHorizontalGridLine(line, r, true);
-                if (Pointer.IsResizeDividerDragging(r, false))
+                PaintHorizontalGridLine(line, r, rowHeader);
+                if (rowHeader && Pointer.IsResizeDividerDragging(r, false))
                 {
                     emphasizedHorizontal = line;
                     hasEmphasizedHorizontal = true;
@@ -1875,8 +2097,8 @@ namespace Framework.Editor
         /// <summary>锯齿列表长短不一时，右键可以补齐较短的行。别的模型没有这一项。</summary>
         void AddPadRows(GenericMenu menu)
         {
-            ITablePadRows list = Model as ITablePadRows;
-            if (list == null || menu == null)
+            ITablePadRows list = PadRowsSource();
+            if (list == null || menu == null || _swapRowColumn)
                 return;
 
             if (menu.GetItemCount() > 0)
@@ -1933,7 +2155,7 @@ namespace Framework.Editor
 
             if ((current.control || current.command) && !current.alt && !current.shift)
             {
-                // 详情栏字段有焦点时，Ctrl+C、Ctrl+V、Ctrl+A 由 Unity 的属性控件处理。格子里的字段不拦截整格复制粘贴。
+                // 详情栏字段有焦点时，Ctrl+C、Ctrl+V、Ctrl+A 由 Unity 的属性控件处理。格子里的字段不拦截整格复制粘贴。多选时粘贴写到全部选中格。
                 if (DetailFieldHasKeyboard())
                     return;
 
@@ -1958,11 +2180,11 @@ namespace Framework.Editor
 
                 string undoName;
                 if (current.keyCode == KeyCode.V && Clipboard != null && row >= 0 && column >= 0 &&
-                    Clipboard.CanPaste(row, column, out undoName))
+                    Clipboard.CanPasteSelection(row, column, out undoName))
                 {
                     ReleaseFieldFocus();
                     current.Use();
-                    Session.Commit(undoName, () => Clipboard.Paste(row, column));
+                    Session.Commit(undoName, () => Clipboard.PasteSelection(row, column));
                     return;
                 }
             }
@@ -2050,6 +2272,269 @@ namespace Framework.Editor
                 _scroll.y = 0f;
         }
 
+        static readonly GUIContent CornerMenuTip = new GUIContent(string.Empty, "右键打开定位菜单");
+
+        /// <summary>
+        /// 右下角交叉块右键弹出定位菜单，并画出三点标识。交叉块不属于 IMGUI 滚动条控件。
+        /// 横条、竖条上的右键菜单走 <see cref="HandleScrollbarMenu"/>。
+        /// </summary>
+        void HandleCornerMenu(Rect scrollRect, int rowCount, int columnCount)
+        {
+            UnityEngine.Event current = UnityEngine.Event.current;
+            if (current == null)
+                return;
+
+            bool hasHorizontal;
+            bool hasVertical;
+            Rect horizontalBar;
+            Rect verticalBar;
+            Rect corner;
+            GetScrollBarRects(
+                scrollRect,
+                Metrics.ColumnContentWidth(columnCount),
+                Metrics.RowsContentHeight(rowCount),
+                out hasHorizontal,
+                out hasVertical,
+                out horizontalBar,
+                out verticalBar,
+                out corner);
+
+            if (!hasHorizontal || !hasVertical || corner.width < 2f || corner.height < 2f)
+                return;
+
+            DrawCornerMark(corner, current.mousePosition);
+
+            bool rightDown = current.type == UnityEngine.EventType.MouseDown && current.button == 1;
+            bool contextClick = current.type == UnityEngine.EventType.ContextClick;
+            if (!rightDown && !contextClick)
+                return;
+            if (!corner.Contains(current.mousePosition))
+                return;
+
+            if (rightDown)
+                ShowScrollbarMenu(true, true);
+
+            current.Use();
+        }
+
+        /// <summary>在滚动条交叉块上画三点，提示这里可以右键定位。</summary>
+        static void DrawCornerMark(Rect corner, Vector2 mouse)
+        {
+            bool hover = corner.Contains(mouse);
+            Color fill = EditorGUIUtility.isProSkin
+                ? new Color(1f, 1f, 1f, hover ? 0.16f : 0.08f)
+                : new Color(0f, 0f, 0f, hover ? 0.14f : 0.07f);
+            EditorGUI.DrawRect(corner, fill);
+
+            Color dot = EditorGUIUtility.isProSkin
+                ? new Color(0.82f, 0.82f, 0.82f, hover ? 0.95f : 0.70f)
+                : new Color(0.22f, 0.22f, 0.22f, hover ? 0.90f : 0.65f);
+            float size = Mathf.Max(1.5f, Mathf.Min(2.5f, Mathf.Min(corner.width, corner.height) * 0.16f));
+            float gap = size + 1f;
+            float total = size * 3f + 2f;
+            float x = corner.x + (corner.width - total) * 0.5f;
+            float y = corner.y + (corner.height - size) * 0.5f;
+            for (int i = 0; i < 3; i++)
+                EditorGUI.DrawRect(new Rect(x + i * gap, y, size, size), dot);
+
+            GUI.Label(corner, CornerMenuTip);
+        }
+
+        /// <summary>
+        /// 横竖滚动条右键定位菜单。必须在 BeginScrollView 之前调用：
+        /// IMGUI 滚动条不区分左右键，MouseDown 点中滚动条就会 Use 事件，并按左键拖滑块或翻页。
+        /// 竖条出上下定位，横条出左右定位。右下角交叉块由 <see cref="HandleCornerMenu"/> 处理。
+        /// </summary>
+        void HandleScrollbarMenu(Rect scrollRect, int rowCount, int columnCount)
+        {
+            UnityEngine.Event current = UnityEngine.Event.current;
+            if (current == null)
+                return;
+
+            bool rightDown = current.type == UnityEngine.EventType.MouseDown && current.button == 1;
+            bool contextClick = current.type == UnityEngine.EventType.ContextClick;
+            if (!rightDown && !contextClick)
+                return;
+
+            bool hasHorizontal;
+            bool hasVertical;
+            Rect horizontalBar;
+            Rect verticalBar;
+            Rect corner;
+            GetScrollBarRects(
+                scrollRect,
+                Metrics.ColumnContentWidth(columnCount),
+                Metrics.RowsContentHeight(rowCount),
+                out hasHorizontal,
+                out hasVertical,
+                out horizontalBar,
+                out verticalBar,
+                out corner);
+
+            Vector2 mouse = current.mousePosition;
+            bool onVertical = hasVertical && verticalBar.Contains(mouse);
+            bool onHorizontal = hasHorizontal && horizontalBar.Contains(mouse);
+            if (!onVertical && !onHorizontal)
+                return;
+
+            if (rightDown)
+                ShowScrollbarMenu(onVertical, onHorizontal);
+
+            current.Use();
+        }
+
+        void ShowScrollbarMenu(bool rowMenu, bool columnMenu)
+        {
+            int firstRow;
+            int lastRow;
+            int firstColumn;
+            int lastColumn;
+            bool hasData = TryDataBounds(out firstRow, out lastRow, out firstColumn, out lastColumn);
+
+            GenericMenu menu = new GenericMenu();
+            if (rowMenu)
+            {
+                menu.AddItem(new GUIContent("顶部"), false, ScrollToTop);
+                if (hasData)
+                {
+                    int topRow = firstRow;
+                    int bottomRow = lastRow;
+                    menu.AddItem(new GUIContent("顶部数据"), false, () => ScrollToFirstDataRow(topRow));
+                    menu.AddItem(new GUIContent("底部数据"), false, () => ScrollToLastDataRow(bottomRow));
+                }
+                else
+                {
+                    menu.AddDisabledItem(new GUIContent("顶部数据"));
+                    menu.AddDisabledItem(new GUIContent("底部数据"));
+                }
+            }
+
+            if (columnMenu)
+            {
+                if (rowMenu)
+                    menu.AddSeparator("");
+                menu.AddItem(new GUIContent("左边缘"), false, ScrollToLeft);
+                if (hasData)
+                {
+                    int leftColumn = firstColumn;
+                    int rightColumn = lastColumn;
+                    menu.AddItem(new GUIContent("左边数据"), false, () => ScrollToFirstDataColumn(leftColumn));
+                    menu.AddItem(new GUIContent("右边数据"), false, () => ScrollToLastDataColumn(rightColumn));
+                }
+                else
+                {
+                    menu.AddDisabledItem(new GUIContent("左边数据"));
+                    menu.AddDisabledItem(new GUIContent("右边数据"));
+                }
+            }
+
+            menu.ShowAsContext();
+        }
+
+        /// <summary>资产范围内最上、最下、最左、最右至少有一个实格的行列。没有实格时返回 false。</summary>
+        bool TryDataBounds(out int firstRow, out int lastRow, out int firstColumn, out int lastColumn)
+        {
+            firstRow = -1;
+            lastRow = -1;
+            firstColumn = -1;
+            lastColumn = -1;
+            if (Model == null)
+                return false;
+
+            int rowCount = Model.RowCount;
+            int columnCount = Model.ColumnCount;
+            for (int row = 0; row < rowCount; row++)
+            {
+                for (int column = 0; column < columnCount; column++)
+                {
+                    if (!Model.HasCell(row, column))
+                        continue;
+
+                    if (firstRow < 0)
+                        firstRow = row;
+                    lastRow = row;
+                    if (firstColumn < 0 || column < firstColumn)
+                        firstColumn = column;
+                    if (column > lastColumn)
+                        lastColumn = column;
+                }
+            }
+
+            return firstRow >= 0;
+        }
+
+        void ScrollToTop()
+        {
+            _scroll.y = 0f;
+            ClampScroll();
+            RequestRepaint();
+        }
+
+        void ScrollToLeft()
+        {
+            _scroll.x = 0f;
+            ClampScroll();
+            RequestRepaint();
+        }
+
+        void ScrollToFirstDataRow(int row)
+        {
+            if (row < 0)
+                return;
+            _scroll.y = Metrics.RowOffset(row);
+            ClampScroll();
+            RequestRepaint();
+        }
+
+        void ScrollToLastDataRow(int row)
+        {
+            if (row < 0)
+                return;
+            float bottom = Metrics.RowOffset(row) + Metrics.RowHeight(row);
+            _scroll.y = bottom - _viewportHeight;
+            ClampScroll();
+            RequestRepaint();
+        }
+
+        void ScrollToFirstDataColumn(int column)
+        {
+            if (column < 0)
+                return;
+            _scroll.x = Metrics.ColumnOffset(column);
+            ClampScroll();
+            RequestRepaint();
+        }
+
+        void ScrollToLastDataColumn(int column)
+        {
+            if (column < 0)
+                return;
+            float right = Metrics.ColumnOffset(column) + Metrics.ColumnWidth(column);
+            _scroll.x = right - _viewportWidth;
+            ClampScroll();
+            RequestRepaint();
+        }
+
+        void ClampScroll()
+        {
+            float maxX = Mathf.Max(0f, Metrics.ColumnContentWidth(_viewColumnCount) - _viewportWidth);
+            float maxY = Mathf.Max(0f, Metrics.RowsContentHeight(_viewRowCount) - _viewportHeight);
+            if (_scroll.x < 0f)
+                _scroll.x = 0f;
+            else if (_scroll.x > maxX)
+                _scroll.x = maxX;
+            if (_scroll.y < 0f)
+                _scroll.y = 0f;
+            else if (_scroll.y > maxY)
+                _scroll.y = maxY;
+        }
+
+        void RequestRepaint()
+        {
+            if (Repaint != null)
+                Repaint();
+        }
+
         static bool IsArrowKey(KeyCode keyCode)
         {
             return keyCode == KeyCode.LeftArrow ||
@@ -2091,6 +2576,92 @@ namespace Framework.Editor
             clientHeight = Mathf.Clamp(clientHeight, 1f, Mathf.Max(1f, scrollSlot.height));
         }
 
+        static void ScrollBarThickness(out float horizontalSize, out float verticalSize)
+        {
+            GUIStyle horizontal = GUI.skin.horizontalScrollbar;
+            GUIStyle vertical = GUI.skin.verticalScrollbar;
+            horizontalSize = horizontal.fixedHeight + horizontal.margin.top;
+            verticalSize = vertical.fixedWidth + vertical.margin.left;
+            if (horizontalSize < 1f)
+                horizontalSize = 13f;
+            if (verticalSize < 1f)
+                verticalSize = 13f;
+        }
+
+        /// <summary>与 ScrollClientSize 同一套规则，判断当前内容是否需要横条、竖条。</summary>
+        static void ScrollBarVisibility(
+            Rect scrollSlot,
+            float contentWidth,
+            float contentHeight,
+            out bool needsHorizontal,
+            out bool needsVertical,
+            out float horizontalSize,
+            out float verticalSize)
+        {
+            ScrollBarThickness(out horizontalSize, out verticalSize);
+            needsHorizontal = contentWidth > scrollSlot.width;
+            float clientHeight = scrollSlot.height;
+            if (needsHorizontal)
+                clientHeight -= horizontalSize;
+            needsVertical = contentHeight > clientHeight;
+            if (needsVertical && !needsHorizontal && contentWidth > scrollSlot.width - verticalSize)
+                needsHorizontal = true;
+        }
+
+        static void GetScrollBarRects(
+            Rect scrollSlot,
+            float contentWidth,
+            float contentHeight,
+            out bool hasHorizontal,
+            out bool hasVertical,
+            out Rect horizontalBar,
+            out Rect verticalBar,
+            out Rect corner)
+        {
+            float horizontalSize;
+            float verticalSize;
+            ScrollBarVisibility(
+                scrollSlot,
+                contentWidth,
+                contentHeight,
+                out hasHorizontal,
+                out hasVertical,
+                out horizontalSize,
+                out verticalSize);
+
+            horizontalBar = default(Rect);
+            verticalBar = default(Rect);
+            corner = default(Rect);
+            if (hasVertical)
+            {
+                float height = hasHorizontal ? scrollSlot.height - horizontalSize : scrollSlot.height;
+                verticalBar = new Rect(
+                    scrollSlot.xMax - verticalSize,
+                    scrollSlot.y,
+                    verticalSize,
+                    Mathf.Max(0f, height));
+            }
+
+            if (hasHorizontal)
+            {
+                float width = hasVertical ? scrollSlot.width - verticalSize : scrollSlot.width;
+                horizontalBar = new Rect(
+                    scrollSlot.x,
+                    scrollSlot.yMax - horizontalSize,
+                    Mathf.Max(0f, width),
+                    horizontalSize);
+            }
+
+            if (hasHorizontal && hasVertical)
+            {
+                corner = new Rect(
+                    scrollSlot.xMax - verticalSize,
+                    scrollSlot.yMax - horizontalSize,
+                    verticalSize,
+                    horizontalSize);
+            }
+        }
+
         static GUIStyle GridScrollStyle()
         {
             if (_gridScrollStyle == null)
@@ -2120,7 +2691,7 @@ namespace Framework.Editor
                 if (Detail != null)
                 {
                     EditorGUILayout.Space(6f);
-                    Detail.DrawBelow(_context, viewWidth);
+                    Detail.DrawBelow(_context, viewWidth, expand);
                 }
 
                 if (Detail != null)

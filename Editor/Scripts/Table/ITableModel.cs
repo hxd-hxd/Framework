@@ -62,7 +62,9 @@ namespace Framework.Editor
     }
 
     /// <summary>
-    /// 可选的复制粘贴。格子上的 Ctrl+C / Ctrl+V 复制粘贴整格，虚格也可以粘贴整格。
+    /// 可选的复制粘贴。格子上的 Ctrl+C 只复制焦点格。
+    /// 只选中 1 格时 Ctrl+V 粘贴焦点格，虚格也可以粘贴整格。
+    /// 选中多格时，Ctrl+V 把当前这一份剪贴板写到全部选中格。
     /// 详情栏字段有键盘焦点时不拦截，方便只复制粘贴该属性，并和检视面板互通。
     /// </summary>
     public interface ITableClipboard
@@ -74,6 +76,15 @@ namespace Framework.Editor
         bool CanPaste(int row, int column, out string undoName);
 
         void Paste(int row, int column);
+
+        /// <summary>
+        /// 按当前选区判断能否粘贴。只选中 1 格时等同焦点格粘贴；多选时只要有一格能接收就允许。
+        /// undoName 用来给撤销分组，例如「粘贴格子」「粘贴选中格」。
+        /// </summary>
+        bool CanPasteSelection(int focusRow, int focusColumn, out string undoName);
+
+        /// <summary>按当前选区粘贴。只选中 1 格时只写焦点格；多选时写到全部选中格，并保留原选区。</summary>
+        void PasteSelection(int focusRow, int focusColumn);
     }
 
     /// <summary>

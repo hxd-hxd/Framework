@@ -10,19 +10,25 @@ namespace Framework.Table
     public partial class TableSettingsData
     {
         [SerializeField]
-        private bool _tableDetailViewOpen;
+        private bool _tableDetailViewOpen = true;
 
         [SerializeField]
         private float _tableDetailViewWidth = 200;
 
         [SerializeField]
-        private bool _alwaysShowFields = true;
+        private bool _alwaysShowFields;
 
         [SerializeField]
         private bool _forceDefaultRowHeight;
 
         [SerializeField]
-        private float _defaultRowHight = 46, _defaultColumnWidth = 150;
+        private bool _showFieldNamesInCell;
+
+        [SerializeField]
+        private bool _swapRowColumn;
+
+        [SerializeField]
+        private float _defaultRowHight = 46, _defaultColumnWidth = 80;
 
         [SerializeField]
         private DictionarySerializable<int, float> _rowsHight, _columnsWidth;
@@ -38,6 +44,12 @@ namespace Framework.Table
 
         /// <summary>勾选后默认行高优先于单元格内容高度</summary>
         public bool forceDefaultRowHeight { get => _forceDefaultRowHeight; set => _forceDefaultRowHeight = value; }
+
+        /// <summary>打开后每个格子显示字段名。关闭后字段名改到左侧固定列。缺这项的旧设置按关闭处理。</summary>
+        public bool showFieldNamesInCell { get => _showFieldNamesInCell; set => _showFieldNamesInCell = value; }
+
+        /// <summary>打开后列表按互换后的行列显示。格子数据仍按原来的行列键存储。缺这项的旧设置按关闭处理。</summary>
+        public bool swapRowColumn { get => _swapRowColumn; set => _swapRowColumn = value; }
 
         /// <summary>默认行高</summary>
         public float defaultRowHight { get => _defaultRowHight; set => _defaultRowHight = value; }

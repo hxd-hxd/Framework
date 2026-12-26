@@ -234,6 +234,18 @@ namespace Framework
         public bool TryGetValue(TKey key, out TValue value) => _dict.TryGetValue(key, out value);
         #endregion
 
+        /// <summary>立刻把运行时字典写进序列化列表。设置保存后调用，避免只改了内存、资产仍是旧列表。</summary>
+        public void FlushSerializedEntries()
+        {
+            if (_dict == null)
+                AcceptEntries();
+            if (_dict == null)
+                return;
+
+            SyncToList();
+            _dictMutated = false;
+        }
+
         /// <summary>标记字典已被代码修改，序列化前需要回写列表。</summary>
         private void Touch() => _dictMutated = true;
 

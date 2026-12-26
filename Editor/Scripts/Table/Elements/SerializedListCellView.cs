@@ -5,7 +5,7 @@ namespace Framework.Editor
 {
     /// <summary>
     /// 列表表格的单元格外壳。正文仍由子类画。
-    /// 虚格可以拖入类型匹配的资产来创建，右键可以粘贴整格。点中字段时的属性菜单由子类先加。
+    /// 虚格可以拖入类型匹配的资产来创建，右键可以粘贴整格；多选时粘贴写到全部选中格。点中字段时的属性菜单由子类先加。
     /// </summary>
     public abstract class SerializedListCellView : TableCellView
     {

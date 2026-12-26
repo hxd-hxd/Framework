@@ -9,13 +9,11 @@ namespace Framework.Editor
     /// <summary>
     /// 序列化格子的详情。字段来自模型刷新出来的名单，顺序和标签由模型决定。
     /// 单值和复合字段都会列出。焦点是虚格且有模板时，显示模板的值，编辑不会写回模板。
-    /// 多选时值相同显示具体值，不同则画成横杠。嵌套字段只写被改的路径；数组按整条比较、整条写回。
+    /// 多选时值相同显示具体值，不同则画成横杠。嵌套字段只写被改的路径；数组按整条比较、整条写回。数组和 List 按可拖拽列表绘制。
     /// </summary>
     public class SerializedTableDetailView : TableDetailView, ITableDetailPropertySource
     {
         const float IndentStep = 15f;
-
-        static readonly GUIContent ArraySizeContent = new GUIContent("大小");
 
         readonly ISerializedTableViewModel _model;
         readonly SerializedTableClipboard _clipboard;
@@ -154,12 +152,9 @@ namespace Framework.Editor
                 if (!property.isExpanded)
                     return;
 
-                float sizeWidth = MeasurePropertyLabel(ArraySizeContent);
-                if (sizeWidth > widest)
-                    widest = sizeWidth;
                 int count = property.arraySize;
                 for (int i = 0; i < count; i++)
-                    ConsiderVisibleLabelWidth(ElementPath(path, i), new GUIContent("元素 " + i), ref widest);
+                    ConsiderListElementLabelWidth(ElementPath(path, i), ref widest);
                 return;
             }
 
@@ -167,6 +162,35 @@ namespace Framework.Editor
                 return;
 
             string[] names = DirectChildNames(property);
+            for (int i = 0; i < names.Length; i++)
+            {
+                string childPath = JoinPath(path, names[i]);
+                SerializedProperty child = Fresh(childPath);
+                GUIContent childLabel = child != null
+                    ? new GUIContent(string.IsNullOrEmpty(child.displayName) ? child.name : child.displayName)
+                    : new GUIContent(names[i]);
+                ConsiderVisibleLabelWidth(childPath, childLabel, ref widest);
+            }
+        }
+
+        void ConsiderListElementLabelWidth(string path, ref float widest)
+        {
+            SerializedProperty element = Fresh(path);
+            if (element == null || SerializedArrayListGUI.IsSimpleValue(element) || !element.isExpanded)
+                return;
+
+            if (IsArrayProperty(element))
+            {
+                int count = element.arraySize;
+                for (int i = 0; i < count; i++)
+                    ConsiderListElementLabelWidth(ElementPath(path, i), ref widest);
+                return;
+            }
+
+            if (!IsFoldedObject(element))
+                return;
+
+            string[] names = DirectChildNames(element);
             for (int i = 0; i < names.Length; i++)
             {
                 string childPath = JoinPath(path, names[i]);
@@ -375,8 +399,14 @@ namespace Framework.Editor
 
             bool mixed = forceMixed || (commitRoot == null && PathMixed(path));
             string writePath = commitRoot ?? path;
-            bool wasExpanded = property.isExpanded;
-            LayoutFoldout(property, label, mixed);
+            bool sizeChanged;
+            bool wasExpanded = LayoutArrayHeader(property, label, mixed, out sizeChanged);
+            if (sizeChanged)
+            {
+                NoteChange(writePath);
+                property = Fresh(path);
+            }
+
             if (!wasExpanded)
                 return;
 
@@ -384,48 +414,104 @@ namespace Framework.Editor
             try
             {
                 property = Fresh(path);
-                int count = property != null ? property.arraySize : 0;
-                int nextSize = count;
-                bool sizeChanged = false;
-                Rect sizeRect = Take(EditorGUIUtility.singleLineHeight);
-                if (_paint && property != null)
-                {
-                    int indent = EditorGUI.indentLevel;
-                    EditorGUI.indentLevel = 0;
-                    EditorGUI.showMixedValue = mixed;
-                    EditorGUI.BeginChangeCheck();
-                    int size = property.arraySize;
-                    try
-                    {
-                        size = EditorGUI.IntField(sizeRect, ArraySizeContent, property.arraySize);
-                    }
-                    finally
-                    {
-                        EditorGUI.showMixedValue = false;
-                        EditorGUI.indentLevel = indent;
-                    }
+                float listHeight = MeasureArrayList(property, path, writePath, mixed);
+                Rect listRect = Take(listHeight);
+                if (!_paint || property == null)
+                    return;
 
-                    if (EditorGUI.EndChangeCheck())
-                    {
-                        nextSize = Mathf.Max(0, size);
-                        sizeChanged = nextSize != count;
-                    }
-                }
-
-                for (int i = 0; i < count; i++)
-                    LayoutNode(ElementPath(path, i), new GUIContent("元素 " + i), writePath, mixed);
-
-                if (sizeChanged)
-                {
-                    property = Fresh(path);
-                    if (property != null)
-                        property.arraySize = nextSize;
+                HandlePropertyContext(listRect, property, _sourceRow, _sourceColumn);
+                bool changed = SerializedArrayListGUI.Draw(
+                    listRect,
+                    property,
+                    (rect, index) => DrawListElement(path, writePath, mixed, rect, index),
+                    (array, index) => MeasureListElement(path, writePath, mixed, array, index));
+                if (changed)
                     NoteChange(writePath);
-                }
             }
             finally
             {
                 _depth--;
+            }
+        }
+
+        float MeasureArrayList(SerializedProperty property, string path, string writePath, bool mixed)
+        {
+            if (property == null)
+                return 0f;
+            return SerializedArrayListGUI.GetHeight(property, (array, index) => MeasureListElement(path, writePath, mixed, array, index));
+        }
+
+        float MeasureListElement(string arrayPath, string writePath, bool mixed, SerializedProperty array, int index)
+        {
+            if (array == null || index < 0 || index >= array.arraySize)
+                return SerializedArrayListGUI.ElementHeight(EditorGUIUtility.singleLineHeight);
+
+            string elementPath = ElementPath(arrayPath, index);
+            SerializedProperty element = Fresh(elementPath);
+            return SerializedArrayListGUI.ElementHeight(MeasureNode(elementPath, SerializedArrayListGUI.ElementLabel(element), writePath, mixed));
+        }
+
+        void DrawListElement(string arrayPath, string writePath, bool mixed, Rect rect, int index)
+        {
+            SerializedProperty array = Fresh(arrayPath);
+            if (array == null || index < 0 || index >= array.arraySize)
+                return;
+
+            string elementPath = ElementPath(arrayPath, index);
+            SerializedProperty element = Fresh(elementPath);
+            Rect content = SerializedArrayListGUI.ElementContentRect(rect);
+            LayoutNodeInRect(content, elementPath, SerializedArrayListGUI.ElementLabel(element), writePath, mixed);
+        }
+
+        float MeasureNode(string path, GUIContent label, string commitRoot, bool forceMixed)
+        {
+            float originX = _originX;
+            float cursorY = _cursorY;
+            float blockTop = _blockTop;
+            float width = _width;
+            int depth = _depth;
+            bool paint = _paint;
+            try
+            {
+                BeginLayout(0f, 0f, Mathf.Max(1f, _width), false);
+                LayoutNode(path, label, commitRoot, forceMixed);
+                float height = _cursorY - _blockTop;
+                if (height > EditorGUIUtility.standardVerticalSpacing)
+                    height -= EditorGUIUtility.standardVerticalSpacing;
+                return Mathf.Max(EditorGUIUtility.singleLineHeight, height);
+            }
+            finally
+            {
+                _originX = originX;
+                _cursorY = cursorY;
+                _blockTop = blockTop;
+                _width = width;
+                _depth = depth;
+                _paint = paint;
+            }
+        }
+
+        void LayoutNodeInRect(Rect rect, string path, GUIContent label, string commitRoot, bool forceMixed)
+        {
+            float originX = _originX;
+            float cursorY = _cursorY;
+            float blockTop = _blockTop;
+            float width = _width;
+            int depth = _depth;
+            bool paint = _paint;
+            try
+            {
+                BeginLayout(rect.x, rect.y, rect.width, true);
+                LayoutNode(path, label, commitRoot, forceMixed);
+            }
+            finally
+            {
+                _originX = originX;
+                _cursorY = cursorY;
+                _blockTop = blockTop;
+                _width = width;
+                _depth = depth;
+                _paint = paint;
             }
         }
 
@@ -592,6 +678,17 @@ namespace Framework.Editor
             {
                 EditorGUI.indentLevel = indent;
             }
+        }
+
+        bool LayoutArrayHeader(SerializedProperty property, GUIContent label, bool mixed, out bool sizeChanged)
+        {
+            sizeChanged = false;
+            Rect row = Take(EditorGUIUtility.singleLineHeight);
+            if (!_paint || property == null)
+                return property != null && property.isExpanded;
+
+            HandlePropertyContext(row, property, _sourceRow, _sourceColumn);
+            return SerializedArrayListGUI.DrawHeader(row, property, label, mixed, out sizeChanged);
         }
 
         bool LayoutFoldout(SerializedProperty property, GUIContent label, bool mixed)

@@ -300,6 +300,75 @@ namespace Framework.Editor
             }
         }
 
+        /// <summary>
+        /// 当前选中格数量，含虚格。有限框选直接数集合；整行、整列、全表按当前视口计数。
+        /// stopAfter 大于 0 时达到该数量就提前结束。
+        /// </summary>
+        public int CountSelectedCells(int stopAfter)
+        {
+            if (!HasSelection)
+                return 0;
+
+            if (!HasUnboundedMarks)
+            {
+                int finite = _selectedCells.Count;
+                if (stopAfter > 0 && finite >= stopAfter)
+                    return stopAfter;
+                return finite;
+            }
+
+            int count = 0;
+            for (int row = 0; row < _viewRowCount; row++)
+            {
+                for (int column = 0; column < _viewColumnCount; column++)
+                {
+                    if (!IsCellSelected(row, column))
+                        continue;
+                    count++;
+                    if (stopAfter > 0 && count >= stopAfter)
+                        return count;
+                }
+            }
+
+            return count;
+        }
+
+        /// <summary>收集当前选中格，含虚格。有限框选走格子集合；整行、整列、全表按当前视口收集。</summary>
+        public void CollectSelectedCells(List<int> rows, List<int> columns)
+        {
+            if (rows == null || columns == null)
+                return;
+
+            rows.Clear();
+            columns.Clear();
+            if (!HasSelection)
+                return;
+
+            if (!HasUnboundedMarks)
+            {
+                foreach (long key in _selectedCells)
+                {
+                    int row;
+                    int column;
+                    UnpackCell(key, out row, out column);
+                    rows.Add(row);
+                    columns.Add(column);
+                }
+                return;
+            }
+
+            for (int row = 0; row < _viewRowCount; row++)
+            {
+                for (int column = 0; column < _viewColumnCount; column++)
+                {
+                    if (!IsCellSelected(row, column))
+                        continue;
+                    rows.Add(row);
+                    columns.Add(column);
+                }
+            }
+        }
+
         /// <summary>统计模型里已有且被选中的实格。达到 stopAfter 后提前结束。</summary>
         public int CountExistingSelected(ITableModel model, int stopAfter)
         {
@@ -383,10 +452,23 @@ namespace Framework.Editor
             }
         }
 
+        /// <summary>打开后选区文字里的“行”“列”对调，和表头一致。</summary>
+        public bool SwapRowColumn { get; set; }
+
+        string RowAxisTitle
+        {
+            get { return SwapRowColumn ? "列" : "行"; }
+        }
+
+        string ColumnAxisTitle
+        {
+            get { return SwapRowColumn ? "行" : "列"; }
+        }
+
         public string FormatSelectionLabel()
         {
             string focus = _selectedRow >= 0 && _selectedCol >= 0
-                ? "行 " + (_selectedRow + 1) + "    列 " + (_selectedCol + 1)
+                ? RowAxisTitle + " " + (_selectedRow + 1) + "    " + ColumnAxisTitle + " " + (_selectedCol + 1)
                 : string.Empty;
 
             if (_selectAll)
@@ -401,12 +483,12 @@ namespace Framework.Editor
             {
                 string text = string.Empty;
                 if (_selectedRows.Count > 0)
-                    text = "已选 " + _selectedRows.Count + " 行";
+                    text = "已选 " + _selectedRows.Count + " " + RowAxisTitle;
                 if (_selectedColumns.Count > 0)
                 {
                     if (text.Length > 0)
                         text += "    ";
-                    text += "已选 " + _selectedColumns.Count + " 列";
+                    text += "已选 " + _selectedColumns.Count + " " + ColumnAxisTitle;
                 }
 
                 int excluded = CountAxisBlacklist();

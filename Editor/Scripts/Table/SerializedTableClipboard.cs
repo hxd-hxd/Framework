@@ -55,14 +55,11 @@ namespace Framework.Editor
 
             snapshot.usesChildren = true;
             snapshot.children = new List<PropertySnapshot>();
-            SerializedProperty iterator = property.Copy();
-            SerializedProperty end = iterator.GetEndProperty(true);
-            bool enterChildren = true;
-            while (iterator.Next(enterChildren) && !SerializedProperty.EqualContents(iterator, end))
-            {
-                enterChildren = false;
-                snapshot.children.Add(Capture(iterator.Copy()));
-            }
+            // 字典格子在 HideInInspector 的 _entries 下面。GetEndProperty 在这种路径上可能停不住，
+            // 拖动替换松手后 Capture 会一直往整份资源后面扫。按深度只收直接子字段。
+            List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(property, false);
+            for (int i = 0; i < children.Count; i++)
+                snapshot.children.Add(Capture(children[i]));
 
             return snapshot;
         }
@@ -624,6 +621,7 @@ namespace Framework.Editor
     /// 序列化格子的复制粘贴。快照是静态的，检视面板和独立窗口可以互贴；
     /// 同时写入 Unity 剪贴板，才能和字段右键的 Copy / Paste 互通。
     /// 虚格可以粘贴整格：先按模型创建这一格，再写入剪贴板内容。
+    /// 复制只取当前格。多选时粘贴把这一份快照写到全部选中格，不收缩选区。
     /// </summary>
     public sealed class SerializedTableClipboard : ITableClipboard, ITableCellTransfer
     {
@@ -635,6 +633,8 @@ namespace Framework.Editor
         readonly ISerializedCellSource _model;
         readonly ITableModel _table;
         readonly TableSelection _selection;
+        readonly List<int> _pasteRows = new List<int>();
+        readonly List<int> _pasteColumns = new List<int>();
         string _editedRelativePath;
         bool _detailFieldActive;
 
@@ -718,6 +718,42 @@ namespace Framework.Editor
             PastePropertyAt(row, column, path);
         }
 
+        public bool CanPasteSelection(int focusRow, int focusColumn, out string undoName)
+        {
+            if (!IsMultiSelection())
+                return CanPaste(focusRow, focusColumn, out undoName);
+
+            bool cell;
+            string path;
+            if (!TryDescribeBatchPaste(out cell, out path))
+            {
+                undoName = null;
+                return false;
+            }
+
+            undoName = cell ? "粘贴选中格" : "粘贴选中属性";
+            return true;
+        }
+
+        public void PasteSelection(int focusRow, int focusColumn)
+        {
+            if (!IsMultiSelection())
+            {
+                Paste(focusRow, focusColumn);
+                return;
+            }
+
+            bool cell;
+            string path;
+            if (!TryDescribeBatchPaste(out cell, out path))
+                return;
+
+            if (cell)
+                PasteSelectedCells();
+            else
+                PasteSelectedProperties(path);
+        }
+
         public bool CopyCell(int row, int column)
         {
             SerializedProperty cell = _model.GetCell(row, column);
@@ -783,45 +819,12 @@ namespace Framework.Editor
 
         public void PasteCell(int row, int column)
         {
-            if (!EnsureCell(row, column))
-                return;
-
-            if (_selection != null)
-                _selection.SetOnlyCell(row, column);
-
-            SerializedProperty cell = _model.GetCell(row, column);
-            if (cell == null)
-                return;
-
-            if (ClipboardUntouched && _kind == TableClipboardKind.Cell && _propertySnapshot != null && _propertySnapshot.CanApplyTo(cell))
-            {
-                _propertySnapshot.ApplyTo(cell);
-                return;
-            }
-
-            UnityPropertyClipboard.PasteGeneric(cell);
+            PasteCellNow(row, column, true, false);
         }
 
         public void PastePropertyAt(int row, int column, string relativePath)
         {
-            if (string.IsNullOrEmpty(relativePath) || !_model.HasCell(row, column))
-                return;
-
-            if (_selection != null)
-                _selection.SetOnlyCell(row, column);
-
-            SerializedProperty cell = _model.GetCell(row, column);
-            SerializedProperty property = FindRelative(cell, relativePath);
-            if (property == null)
-                return;
-
-            if (ClipboardUntouched && _kind == TableClipboardKind.Property && _propertySnapshot != null && _propertySnapshot.CanApplyTo(property))
-            {
-                _propertySnapshot.ApplyTo(property);
-                return;
-            }
-
-            UnityPropertyClipboard.Paste(property);
+            PastePropertyNow(row, column, relativePath, true, false);
         }
 
         public void AddCellMenuItems(GenericMenu menu, int row, int column, bool exists, TableEditSession session)
@@ -834,19 +837,33 @@ namespace Framework.Editor
             else
                 menu.AddDisabledItem(new GUIContent("复制格子 %c"));
 
-            if (CanPasteCellTo(row, column, exists))
+            bool multi = IsMultiSelection();
+            GUIContent pasteContent = new GUIContent(multi ? "粘贴选中格 %v" : "粘贴格子 %v");
+            string undoName = multi ? "粘贴选中格" : "粘贴格子";
+            bool canPaste = multi ? CanPasteSelectedCells() : CanPasteCellTo(row, column, exists);
+            if (canPaste)
             {
-                menu.AddItem(new GUIContent("粘贴格子 %v"), false, () =>
+                menu.AddItem(pasteContent, false, () =>
                 {
                     if (session != null)
-                        session.Defer("粘贴格子", () => PasteCell(row, column));
+                    {
+                        session.Defer(undoName, () =>
+                        {
+                            if (IsMultiSelection())
+                                PasteSelectedCells();
+                            else
+                                PasteCell(row, column);
+                        });
+                    }
+                    else if (IsMultiSelection())
+                        PasteSelectedCells();
                     else
                         PasteCell(row, column);
                 });
             }
             else
             {
-                menu.AddDisabledItem(new GUIContent("粘贴格子 %v"));
+                menu.AddDisabledItem(pasteContent);
             }
         }
 
@@ -859,28 +876,216 @@ namespace Framework.Editor
             string copyPath = relativePath;
             menu.AddItem(new GUIContent("复制属性"), false, () => CopyRelative(copyRow, copyColumn, copyPath));
 
-            if (CanPasteProperty(property))
+            bool multi = IsMultiSelection();
+            GUIContent pasteContent = new GUIContent(multi ? "粘贴选中属性" : "粘贴属性");
+            string undoName = multi ? "粘贴选中属性" : "粘贴属性";
+            bool canPaste = multi ? CanPasteSelectedProperty(relativePath) : CanPasteProperty(property);
+            if (canPaste)
             {
                 int pasteRow = row;
                 int pasteColumn = column;
                 string pastePath = relativePath;
-                menu.AddItem(new GUIContent("粘贴属性"), false, () =>
+                menu.AddItem(pasteContent, false, () =>
                 {
                     if (session != null)
-                        session.Defer("粘贴属性", () => PastePropertyAt(pasteRow, pasteColumn, pastePath));
+                    {
+                        session.Defer(undoName, () =>
+                        {
+                            if (IsMultiSelection())
+                                PasteSelectedProperties(pastePath);
+                            else
+                                PastePropertyAt(pasteRow, pasteColumn, pastePath);
+                        });
+                    }
+                    else if (IsMultiSelection())
+                        PasteSelectedProperties(pastePath);
                     else
                         PastePropertyAt(pasteRow, pasteColumn, pastePath);
                 });
             }
             else
             {
-                menu.AddDisabledItem(new GUIContent("粘贴属性"));
+                menu.AddDisabledItem(pasteContent);
             }
         }
 
         static bool ClipboardUntouched
         {
             get { return _clipboardBuffer != null && EditorGUIUtility.systemCopyBuffer == _clipboardBuffer; }
+        }
+
+        bool IsMultiSelection()
+        {
+            return _selection != null && _selection.CountSelectedCells(2) > 1;
+        }
+
+        bool TryDescribeBatchPaste(out bool cell, out string path)
+        {
+            cell = false;
+            path = null;
+            if (_model == null || _selection == null)
+                return false;
+
+            if (WantsCellPaste())
+            {
+                if (!CanPasteSelectedCells())
+                    return false;
+                cell = true;
+                return true;
+            }
+
+            // 内部复制的属性才走 Ctrl+V 批量贴属性。系统剪贴板里的单值仍由右键「粘贴属性」处理，和单格粘贴一致。
+            if (!ClipboardUntouched || _kind != TableClipboardKind.Property)
+                return false;
+
+            path = _propertyRelativePath;
+            if (string.IsNullOrEmpty(path) || !CanPasteSelectedProperty(path))
+                return false;
+            return true;
+        }
+
+        bool WantsCellPaste()
+        {
+            if (ClipboardUntouched)
+                return _kind == TableClipboardKind.Cell && _propertySnapshot != null;
+            return UnityPropertyClipboard.HasGenericProperty();
+        }
+
+        bool CanPasteSelectedCells()
+        {
+            if (!CanPasteCell() || _selection == null)
+                return false;
+
+            _selection.CollectSelectedCells(_pasteRows, _pasteColumns);
+            for (int i = 0; i < _pasteRows.Count; i++)
+            {
+                int row = _pasteRows[i];
+                int column = _pasteColumns[i];
+                bool exists = _model != null && _model.HasCell(row, column);
+                if (CanPasteCellTo(row, column, exists))
+                    return true;
+            }
+
+            return false;
+        }
+
+        bool CanPasteSelectedProperty(string relativePath)
+        {
+            if (string.IsNullOrEmpty(relativePath) || _model == null || _selection == null)
+                return false;
+
+            _selection.CollectSelectedCells(_pasteRows, _pasteColumns);
+            for (int i = 0; i < _pasteRows.Count; i++)
+            {
+                if (CanPastePropertyAt(_pasteRows[i], _pasteColumns[i], relativePath))
+                    return true;
+            }
+
+            return false;
+        }
+
+        bool CanPastePropertyAt(int row, int column, string relativePath)
+        {
+            if (_model == null || !_model.HasCell(row, column))
+                return false;
+            SerializedProperty cell = _model.GetCell(row, column);
+            SerializedProperty property = FindRelative(cell, relativePath);
+            return CanPasteProperty(property);
+        }
+
+        void PasteSelectedCells()
+        {
+            if (_selection == null)
+                return;
+
+            _selection.CollectSelectedCells(_pasteRows, _pasteColumns);
+            // CreateCell 会 Update 序列化对象。先把虚格建完，再统一写入，避免后建的格子把前面未提交的粘贴冲掉。
+            for (int i = 0; i < _pasteRows.Count; i++)
+            {
+                int row = _pasteRows[i];
+                int column = _pasteColumns[i];
+                if (_model != null && !_model.HasCell(row, column))
+                    EnsureCell(row, column);
+            }
+
+            for (int i = 0; i < _pasteRows.Count; i++)
+                PasteCellNow(_pasteRows[i], _pasteColumns[i], false, true);
+        }
+
+        void PasteSelectedProperties(string relativePath)
+        {
+            if (_selection == null)
+                return;
+
+            _selection.CollectSelectedCells(_pasteRows, _pasteColumns);
+            for (int i = 0; i < _pasteRows.Count; i++)
+                PastePropertyNow(_pasteRows[i], _pasteColumns[i], relativePath, false, true);
+        }
+
+        void PasteCellNow(int row, int column, bool collapseSelection, bool skipIncompatible)
+        {
+            if (skipIncompatible && ClipboardUntouched && _kind == TableClipboardKind.Cell &&
+                _propertySnapshot != null && _model != null && _model.HasCell(row, column))
+            {
+                SerializedProperty existing = _model.GetCell(row, column);
+                if (existing != null && !_propertySnapshot.CanApplyTo(existing))
+                    return;
+            }
+
+            if (!EnsureCell(row, column))
+                return;
+
+            if (collapseSelection && _selection != null)
+                _selection.SetOnlyCell(row, column);
+
+            SerializedProperty cell = _model.GetCell(row, column);
+            if (cell == null)
+                return;
+
+            if (ClipboardUntouched && _kind == TableClipboardKind.Cell && _propertySnapshot != null)
+            {
+                if (_propertySnapshot.CanApplyTo(cell))
+                {
+                    _propertySnapshot.ApplyTo(cell);
+                    return;
+                }
+
+                if (skipIncompatible)
+                    return;
+            }
+
+            UnityPropertyClipboard.PasteGeneric(cell);
+        }
+
+        void PastePropertyNow(int row, int column, string relativePath, bool collapseSelection, bool skipIncompatible)
+        {
+            if (string.IsNullOrEmpty(relativePath) || _model == null || !_model.HasCell(row, column))
+                return;
+
+            if (collapseSelection && _selection != null)
+                _selection.SetOnlyCell(row, column);
+
+            SerializedProperty cell = _model.GetCell(row, column);
+            SerializedProperty property = FindRelative(cell, relativePath);
+            if (property == null)
+                return;
+
+            if (ClipboardUntouched && _kind == TableClipboardKind.Property && _propertySnapshot != null)
+            {
+                if (_propertySnapshot.CanApplyTo(property))
+                {
+                    _propertySnapshot.ApplyTo(property);
+                    return;
+                }
+
+                if (skipIncompatible)
+                    return;
+            }
+
+            if (skipIncompatible && !UnityPropertyClipboard.CanPaste(property))
+                return;
+
+            UnityPropertyClipboard.Paste(property);
         }
 
         bool TryDescribePaste(int row, int column, out bool cell)
@@ -955,8 +1160,66 @@ namespace Framework.Editor
             _propertySnapshot = PropertySnapshot.Capture(property);
             _propertyRelativePath = relativePath;
             _kind = kind;
-            UnityPropertyClipboard.Copy(property.Copy());
+            // 关卡表格子是 LevelCfgTableItem。隔离结果：GetCell、Capture、Property.Copy 都在 1ms 内完成，
+            // Unity Clipboard.SetSerializedProperty 会把编辑器卡死。这类格子改把快照写进系统剪贴板，粘贴仍走快照。
+            if (SkipUnityClipboard(property))
+                EditorGUIUtility.systemCopyBuffer = FormatSnapshotClipboard(_propertySnapshot);
+            else
+                UnityPropertyClipboard.Copy(property.Copy());
             _clipboardBuffer = EditorGUIUtility.systemCopyBuffer;
+        }
+
+        static bool SkipUnityClipboard(SerializedProperty property)
+        {
+            return property != null
+                && property.propertyType == SerializedPropertyType.Generic
+                && property.type == "LevelCfgTableItem";
+        }
+
+        static string FormatSnapshotClipboard(PropertySnapshot snapshot)
+        {
+            if (snapshot == null)
+                return string.Empty;
+
+            System.Text.StringBuilder text = new System.Text.StringBuilder();
+            text.Append("LevelCfgTableItem");
+            AppendSnapshotLines(text, snapshot, string.Empty);
+            return text.ToString();
+        }
+
+        static void AppendSnapshotLines(System.Text.StringBuilder text, PropertySnapshot snapshot, string path)
+        {
+            if (snapshot == null)
+                return;
+
+            if (snapshot.usesChildren && snapshot.children != null)
+            {
+                for (int i = 0; i < snapshot.children.Count; i++)
+                {
+                    PropertySnapshot child = snapshot.children[i];
+                    string childPath = string.IsNullOrEmpty(path) ? child.childName : path + "." + child.childName;
+                    AppendSnapshotLines(text, child, childPath);
+                }
+
+                return;
+            }
+
+            text.Append('\n');
+            text.Append(path);
+            text.Append('=');
+            text.Append(FormatSnapshotValue(snapshot.value));
+        }
+
+        static string FormatSnapshotValue(object value)
+        {
+            if (value == null)
+                return string.Empty;
+
+            UnityEngine.Object unityObject = value as UnityEngine.Object;
+            if (unityObject != null)
+                return unityObject.name;
+
+            return value.ToString();
         }
 
         public static string RelativePath(SerializedProperty root, SerializedProperty property)

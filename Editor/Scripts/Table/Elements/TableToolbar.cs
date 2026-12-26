@@ -6,7 +6,8 @@ namespace Framework.Editor
     /// <summary>
     /// 表格上方的命令条，和行列工具头分开。
     /// 模型不允许的操作不显示；当前没有选中目标时按钮仍在，只是不可点。排不下就换行。
-        /// 列宽、行高改的是默认设置：确认后清掉该轴全部专属设置，新建和虚格也用这个默认值。
+    /// 列宽、行高改的是默认设置：确认后清掉该轴全部专属设置，新建和虚格也用这个默认值。
+    /// 显示开关收在命令条下面，默认排成一行；表格区域变窄时按剩余宽度换行。以后新增的显示开关也走同一套排版。
     /// </summary>
     public class TableToolbar
     {
@@ -27,6 +28,12 @@ namespace Framework.Editor
         static readonly GUIContent AlwaysShowContent = new GUIContent(
             "始终显示输入框",
             "打开后每个格子都显示可编辑字段。关闭后只有选中的格子显示输入框，滚动更顺。");
+        static readonly GUIContent ShowFieldNamesContent = new GUIContent(
+            "单元格显示字段名",
+            "打开后每个格子显示字段名。关闭后字段名改到左侧固定列，格子默认只显示值。");
+        static readonly GUIContent SwapRowColumnContent = new GUIContent(
+            "行列互换",
+            "打开后行数据按列显示，列数据按行显示。格子仍按原来的行列保存。");
 
         enum Command
         {
@@ -43,6 +50,20 @@ namespace Framework.Editor
             public GUIContent Content;
             public bool Enabled;
             public Command Command;
+        }
+
+        enum DisplayToggle
+        {
+            AlwaysShowFields,
+            ShowFieldNamesInCell,
+            SwapRowColumn,
+        }
+
+        struct DisplayToggleEntry
+        {
+            public GUIContent Content;
+            public bool Value;
+            public DisplayToggle Kind;
         }
 
         float _width;
@@ -62,31 +83,152 @@ namespace Framework.Editor
             bool hasColumn = selectedColumn >= 0 && selectedColumn < columnCount;
             bool hasCell = selection != null && selection.CountExistingSelected(model, 1) > 0;
 
-            Entry[] entries = Build(model, rowCount, hasRow, hasColumn, hasCell);
+            Entry[] entries = Build(model, hasRow, hasColumn, hasCell);
+            TableView view = context.View;
+            string rowTitle = view != null ? view.RowAxisTitle : "行";
+            string columnTitle = view != null ? view.ColumnAxisTitle : "列";
             DrawWrapping(
                 context,
                 entries,
-                new GUIContent(rowCount + " 行 × " + columnCount + " 列"));
-            DrawAlwaysShow(context);
+                new GUIContent(rowCount + " " + rowTitle + " × " + columnCount + " " + columnTitle));
+            DrawDisplayToggles(context);
         }
 
-        static void DrawAlwaysShow(TableContext context)
+        void DrawDisplayToggles(TableContext context)
         {
-            TableCellView cell = context.View != null ? context.View.Cell : null;
-            if (cell == null)
+            DisplayToggleEntry[] toggles = BuildDisplayToggles(context);
+            if (toggles.Length == 0)
                 return;
 
-            bool shown = cell.AlwaysShowFields;
-            bool next = EditorGUILayout.ToggleLeft(AlwaysShowContent, shown);
-            if (next == shown)
-                return;
+            GUIStyle buttonStyle = EditorStyles.miniButton;
+            float gap = buttonStyle.margin.horizontal;
+            if (gap < 2f)
+                gap = 4f;
+            float rowGap = buttonStyle.margin.vertical;
+            if (rowGap < 2f)
+                rowGap = 2f;
+            float height = EditorGUIUtility.singleLineHeight;
 
-            cell.AlwaysShowFields = next;
-            if (context.Repaint != null)
-                context.Repaint();
+            int count = toggles.Length;
+            float[] widths = new float[count];
+            for (int i = 0; i < count; i++)
+                widths[i] = ToggleWidth(toggles[i].Content);
+
+            float width = _width > 1f ? _width : Mathf.Max(1f, context.ViewWidth);
+            int[] lineOf = new int[count];
+            int line = 0;
+            float used = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                if (used > 0f && used + gap + widths[i] > width)
+                {
+                    line++;
+                    used = 0f;
+                }
+
+                lineOf[i] = line;
+                used += (used > 0f ? gap : 0f) + widths[i];
+            }
+
+            int lineCount = line + 1;
+            float totalHeight = lineCount * height + (lineCount - 1) * rowGap;
+            Rect area = GUILayoutUtility.GetRect(0f, totalHeight, GUILayout.ExpandWidth(true));
+            if (UnityEngine.Event.current.type == UnityEngine.EventType.Repaint && area.width > 1f && Mathf.Abs(area.width - _width) > 1f)
+            {
+                _width = area.width;
+                if (context.Repaint != null)
+                    context.Repaint();
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                float x = area.x;
+                for (int previous = 0; previous < i; previous++)
+                {
+                    if (lineOf[previous] != lineOf[i])
+                        continue;
+                    x += widths[previous] + gap;
+                }
+
+                float drawWidth = widths[i];
+                if (x + drawWidth > area.xMax)
+                    drawWidth = Mathf.Max(1f, area.xMax - x);
+
+                Rect rect = new Rect(x, area.y + lineOf[i] * (height + rowGap), drawWidth, height);
+                bool shown = toggles[i].Value;
+                bool next = GUI.Toggle(rect, shown, toggles[i].Content);
+                if (next == shown)
+                    continue;
+
+                ApplyDisplayToggle(context, toggles[i].Kind, next);
+                if (context.Repaint != null)
+                    context.Repaint();
+            }
         }
 
-        static Entry[] Build(ITableModel model, int rowCount, bool hasRow, bool hasColumn, bool hasCell)
+        static DisplayToggleEntry[] BuildDisplayToggles(TableContext context)
+        {
+            TableView view = context != null ? context.View : null;
+            TableCellView cell = view != null ? view.Cell : null;
+            int count = 0;
+            if (cell != null)
+                count++;
+            if (view != null)
+                count += 2;
+
+            DisplayToggleEntry[] entries = new DisplayToggleEntry[count];
+            int index = 0;
+            if (cell != null)
+            {
+                entries[index++] = new DisplayToggleEntry
+                {
+                    Content = AlwaysShowContent,
+                    Value = cell.AlwaysShowFields,
+                    Kind = DisplayToggle.AlwaysShowFields,
+                };
+            }
+
+            if (view != null)
+            {
+                entries[index++] = new DisplayToggleEntry
+                {
+                    Content = ShowFieldNamesContent,
+                    Value = view.ShowFieldNamesInCell,
+                    Kind = DisplayToggle.ShowFieldNamesInCell,
+                };
+                entries[index++] = new DisplayToggleEntry
+                {
+                    Content = SwapRowColumnContent,
+                    Value = view.SwapRowColumn,
+                    Kind = DisplayToggle.SwapRowColumn,
+                };
+            }
+
+            return entries;
+        }
+
+        static void ApplyDisplayToggle(TableContext context, DisplayToggle kind, bool value)
+        {
+            TableView view = context != null ? context.View : null;
+            if (view == null)
+                return;
+
+            switch (kind)
+            {
+                case DisplayToggle.AlwaysShowFields:
+                    if (view.Cell != null)
+                        view.Cell.AlwaysShowFields = value;
+                    break;
+                case DisplayToggle.ShowFieldNamesInCell:
+                    view.ShowFieldNamesInCell = value;
+                    break;
+                case DisplayToggle.SwapRowColumn:
+                    view.SwapRowColumn = value;
+                    break;
+            }
+        }
+
+        static Entry[] Build(ITableModel model, bool hasRow, bool hasColumn, bool hasCell)
         {
             int count = 0;
             if (model.CanInsertRow)
@@ -107,7 +249,7 @@ namespace Framework.Editor
             if (model.CanInsertRow)
                 entries[index++] = new Entry { Content = AddRowContent, Enabled = true, Command = Command.AddRow };
             if (model.CanInsertColumn)
-                entries[index++] = new Entry { Content = AddColumnContent, Enabled = rowCount > 0, Command = Command.AddColumn };
+                entries[index++] = new Entry { Content = AddColumnContent, Enabled = model.CanInsertColumn, Command = Command.AddColumn };
             if (model.CanDuplicateRow)
                 entries[index++] = new Entry { Content = DuplicateRowContent, Enabled = hasRow, Command = Command.DuplicateRow };
             if (model.CanDeleteRow)
@@ -220,10 +362,15 @@ namespace Framework.Editor
 
         static float ForceToggleWidth()
         {
+            return ToggleWidth(ForceDefaultContent);
+        }
+
+        static float ToggleWidth(GUIContent content)
+        {
             GUIStyle style = EditorStyles.toggle;
-            float width = style.CalcSize(ForceDefaultContent).x;
+            float width = style.CalcSize(content).x;
             if (width < 1f)
-                width = style.CalcSize(GUIContent.none).x + 4f + EditorStyles.miniLabel.CalcSize(ForceDefaultContent).x;
+                width = style.CalcSize(GUIContent.none).x + 4f + EditorStyles.miniLabel.CalcSize(content).x;
             return width;
         }
 

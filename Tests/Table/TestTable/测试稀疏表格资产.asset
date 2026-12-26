@@ -24,6 +24,15 @@ MonoBehaviour:
               _value: 
               a: 0
               b: 0
+              _intArray: 000000000000000000000000
+              _ints: 000000000000000000000000
+              _intDict:
+                _entries:
+                - _key: 0
+                  _value: 0
+                - _key: 1
+                  _value: 0
+                _comparerClassName: 
           _comparerClassName: 
     - _key: 4
       _value:
@@ -31,9 +40,14 @@ MonoBehaviour:
           _entries:
           - _key: 3
             _value:
-              _value: 
+              _value: "第一行\n第二行\n第三行"
               a: 6
               b: 0
+              _intArray: 
+              _ints: 
+              _intDict:
+                _entries: []
+                _comparerClassName: 
           _comparerClassName: 
     _comparerClassName: 
 --- !u!114 &263919232804577225
@@ -50,11 +64,12 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   settingsData:
     _tableDetailViewOpen: 1
-    _tableDetailViewWidth: 200
-    _alwaysShowFields: 1
+    _tableDetailViewWidth: 293
+    _alwaysShowFields: 0
     _forceDefaultRowHeight: 0
+    _showFieldNamesInCell: 0
     _defaultRowHight: 46
-    _defaultColumnWidth: 150
+    _defaultColumnWidth: 80
     _rowsHight:
       _entries: []
       _comparerClassName: 

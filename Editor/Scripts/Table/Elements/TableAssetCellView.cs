@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Framework.Editor
 {
-    /// <summary>按格子的序列化字段绘制。叶子画自身，复合格子画其中的单值字段。属性名按最长的一条对齐，列宽不超过单元格一半。内容超出行高时在格内滚动。右键可以复制、粘贴整格，虚格也可以粘贴；点中字段时还可以复制、粘贴该属性。</summary>
+    /// <summary>按格子的序列化字段绘制。叶子画自身，复合格子画其中的单值字段。属性名按最长的一条对齐，列宽不超过单元格一半。TextArea、Multiline、Range 按字段真实高度和表格左右标签绘制。内容超出行高时在格内滚动。右键可以复制、粘贴整格，虚格也可以粘贴；多选时粘贴写到全部选中格。点中字段时还可以复制、粘贴该属性。</summary>
     public sealed class TableAssetCellView : TableCellView
     {
         const float ReadPadLeft = 6f;
@@ -15,21 +15,33 @@ namespace Framework.Editor
         const float EditPad = 4f;
         const float FallbackScrollBarWidth = 15f;
         const float WheelScale = 20f;
+        const float PrefixPadding = 2f;
 
-        readonly TableAssetTableModel _model;
+        readonly ITableModel _table;
+        readonly ISerializedCellSource _model;
         readonly SerializedTableClipboard _clipboard;
         readonly List<FieldSlot> _fields = new List<FieldSlot>(4);
         readonly Dictionary<long, float> _scrollY = new Dictionary<long, float>();
         readonly Dictionary<long, ReadSnapshot> _readCache = new Dictionary<long, ReadSnapshot>();
+        readonly List<float> _measureHeights = new List<float>(8);
         static GUIStyle _clipStyle;
-        int _fieldCount = -1;
-        int _fieldCountGeneration = -1;
+        static GUIStyle _wrapStyle;
+        int _layoutGeneration = -1;
         int _readGeneration = -1;
+        int _maxHeightGeneration = -1;
+        float _maxContentHeight;
+        float _maxHeightFieldWidth;
+        float _layoutFieldWidth;
+        bool _maxHeightShowNames;
+        bool _layoutShowNames;
+        bool _readShowNames;
 
-        public TableAssetCellView(TableAssetTableModel model, SerializedTableClipboard clipboard)
+        public TableAssetCellView(ITableModel model, SerializedTableClipboard clipboard)
         {
-            _model = model;
+            _table = model;
+            _model = model as ISerializedCellSource;
             _clipboard = clipboard;
+            _layoutFieldWidth = Mathf.Max(40f, TableMetrics.CodeColumnWidth - EditPad * 2f);
         }
 
         struct FieldSlot
@@ -43,6 +55,8 @@ namespace Framework.Editor
         {
             public string Name;
             public string Value;
+            public float Height;
+            public bool Wrap;
         }
 
         sealed class ReadSnapshot
@@ -50,6 +64,7 @@ namespace Framework.Editor
             public bool Composite;
             public float LabelWidth;
             public float ViewWidth;
+            public float ContentHeight;
             public ReadLine[] Lines;
         }
 
@@ -65,22 +80,83 @@ namespace Framework.Editor
 
         public override float PreferredRowHeight
         {
-            get { return TableMetrics.ClampRowHeight(ContentHeight()); }
+            get { return TableMetrics.ClampRowHeight(MaxContentHeight()); }
+        }
+
+        public override bool ProvidesRowFieldNames
+        {
+            get { return true; }
+        }
+
+        public override void CopyRowFieldNames(int row, List<GUIContent> names)
+        {
+            if (names == null)
+                return;
+            names.Clear();
+            SerializedProperty cell = FindSampleCell(row);
+            if (cell == null)
+                return;
+
+            if (!IsComposite(cell))
+            {
+                names.Add(new GUIContent(LabelName(cell)));
+                return;
+            }
+
+            List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(cell, true);
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (!IsSingle(children[i]))
+                    continue;
+                names.Add(new GUIContent(LabelName(children[i])));
+            }
+        }
+
+        public override void CopyRowFieldHeights(int row, List<float> heights)
+        {
+            if (heights == null)
+                return;
+            heights.Clear();
+
+            bool any = false;
+            if (_model != null && _table != null && row >= 0 && row < _table.RowCount)
+            {
+                for (int column = 0; column < _table.ColumnCount; column++)
+                {
+                    if (!_model.HasCell(row, column))
+                        continue;
+                    SerializedProperty cell = _model.GetCell(row, column);
+                    if (cell == null)
+                        continue;
+                    CollectFieldHeights(cell, _layoutFieldWidth, _layoutShowNames, _measureHeights);
+                    MergeMaxHeights(heights, _measureHeights);
+                    any = true;
+                }
+            }
+
+            if (any)
+                return;
+
+            SerializedProperty sample = FindSampleCell(row);
+            if (sample == null)
+                return;
+            CollectFieldHeights(sample, _layoutFieldWidth, _layoutShowNames, heights);
         }
 
         public override void SyncContent(int generation)
         {
-            if (_fieldCountGeneration == generation)
+            if (_layoutGeneration == generation)
                 return;
-            _fieldCountGeneration = generation;
-            _fieldCount = -1;
+            _layoutGeneration = generation;
+            _maxHeightGeneration = -1;
             ClearReadCache(generation);
         }
 
         public override void Prepare(TableContext context)
         {
-            CaptureShowFields();
+            CaptureShowFields(context);
             RememberGeneration(context);
+            RememberLayout(context);
             _fields.Clear();
             if (!ShowsEditor(context))
                 return;
@@ -88,12 +164,12 @@ namespace Framework.Editor
             if (cell == null)
                 return;
 
-            float line = EditorGUIUtility.singleLineHeight;
-            float bar = Overflows(context.Rect) ? ScrollBarWidth() : 0f;
+            float bar = Overflows(context) ? ScrollBarWidth() : 0f;
             float scroll = CurrentScroll(context, context.Rect.height);
             float x = context.Rect.x + EditPad;
             float y = context.Rect.y + ContentPadTop - scroll;
             float width = Mathf.Max(0f, context.Rect.width - EditPad * 2f - bar);
+            float labelWidth = ShowsFieldNamesInCell ? MeasureCellLabelWidth(cell, width) : 0f;
             if (IsComposite(cell))
             {
                 List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(cell, true);
@@ -101,23 +177,23 @@ namespace Framework.Editor
                 {
                     if (!IsSingle(children[i]))
                         continue;
-                    Add(children[i], x, ref y, width, line);
+                    Add(children[i], x, ref y, width, ControlWidth(width, labelWidth));
                 }
                 return;
             }
 
-            Add(cell, x, ref y, width, line);
+            Add(cell, x, ref y, width, ControlWidth(width, labelWidth));
         }
 
         public override bool PointerOnField(TableContext context)
         {
-            CaptureShowFields();
+            CaptureShowFields(context);
             if (!ShowsEditor(context) || context == null)
                 return false;
             Vector2 mouse = UnityEngine.Event.current.mousePosition;
             if (!context.Rect.Contains(mouse))
                 return false;
-            if (Overflows(context.Rect) && ScrollBarRect(context.Rect).Contains(mouse))
+            if (Overflows(context) && ScrollBarRect(context.Rect).Contains(mouse))
                 return false;
             return Hit(mouse) >= 0;
         }
@@ -154,7 +230,7 @@ namespace Framework.Editor
                 return false;
             if (!context.Rect.Contains(current.mousePosition))
                 return false;
-            if (!Overflows(context.Rect))
+            if (!Overflows(context))
                 return false;
 
             float next = ClampScroll(context, CurrentScroll(context, context.Rect.height) + current.delta.y * WheelScale, context.Rect.height);
@@ -167,13 +243,14 @@ namespace Framework.Editor
 
         public override void OnGUI(TableContext context)
         {
-            CaptureShowFields();
+            CaptureShowFields(context);
             RememberGeneration(context);
+            RememberLayout(context);
             Rect rect = context.Rect;
             bool selected = context.Selection != null && context.Selection.IsCellSelected(context.Row, context.Column);
             EditorGUI.DrawRect(rect, TableChrome.CellBackground(selected, false, context.Row));
 
-            float contentHeight = ContentHeight();
+            float contentHeight = CellContentHeight(context);
             bool overflow = contentHeight > rect.height + 0.01f;
             float bar = overflow ? ScrollBarWidth() : 0f;
             Rect view = rect;
@@ -202,7 +279,7 @@ namespace Framework.Editor
                 }
 
                 float previousLabelWidth = EditorGUIUtility.labelWidth;
-                EditorGUIUtility.labelWidth = ResolveFieldLabelWidth(view.width);
+                EditorGUIUtility.labelWidth = ShowsFieldNamesInCell ? ResolveFieldLabelWidth(view.width) : 0f;
                 try
                 {
                     for (int i = 0; i < _fields.Count; i++)
@@ -210,7 +287,8 @@ namespace Framework.Editor
                         Rect local = _fields[i].Rect;
                         local.x -= view.x;
                         local.y -= view.y;
-                        EditorGUI.PropertyField(local, _fields[i].Property, _fields[i].Label);
+                        GUIContent label = ShowsFieldNamesInCell ? _fields[i].Label : GUIContent.none;
+                        TableCellPropertyGUI.Draw(local, _fields[i].Property, label);
                     }
                 }
                 finally
@@ -244,20 +322,24 @@ namespace Framework.Editor
                 return;
 
             Rect content = new Rect(ReadPadLeft, 0f, Mathf.Max(0f, view.width - ReadPadLeft - ReadPadRight), view.height);
-            float line = EditorGUIUtility.singleLineHeight;
             float y = ContentPadTop - scroll;
-            GUIStyle style = ClipStyle();
+            GUIStyle clip = ClipStyle();
+            GUIStyle wrap = WrapStyle();
 
             if (!snap.Composite)
             {
-                GUI.Label(new Rect(content.x, y, content.width, line), snap.Lines[0].Value ?? string.Empty, style);
+                ReadLine line = snap.Lines[0];
+                GUI.Label(new Rect(content.x, y, content.width, line.Height), line.Value ?? string.Empty, line.Wrap ? wrap : clip);
                 return;
             }
 
+            float labelWidth = ShowsFieldNamesInCell ? snap.LabelWidth : 0f;
             for (int i = 0; i < snap.Lines.Length; i++)
             {
-                DrawReadLine(content, y, line, snap.LabelWidth, snap.Lines[i].Name, snap.Lines[i].Value, style);
-                y += line + FieldGap;
+                ReadLine line = snap.Lines[i];
+                string name = ShowsFieldNamesInCell ? line.Name : null;
+                DrawReadLine(content, y, line.Height, labelWidth, name, line.Value, line.Wrap ? wrap : clip);
+                y += line.Height + FieldGap;
             }
         }
 
@@ -267,6 +349,12 @@ namespace Framework.Editor
                 return null;
 
             ClearReadCache(context.ContentGeneration);
+            if (_readShowNames != ShowsFieldNamesInCell)
+            {
+                _readCache.Clear();
+                _readShowNames = ShowsFieldNamesInCell;
+            }
+
             long key = CellKey(context.Row, context.Column);
             ReadSnapshot snap;
             if (_readCache.TryGetValue(key, out snap) && snap != null && Mathf.Approximately(snap.ViewWidth, viewWidth))
@@ -285,16 +373,25 @@ namespace Framework.Editor
             if (cell == null)
             {
                 snap.Lines = new ReadLine[0];
+                snap.ContentHeight = EmptyContentHeight();
                 return snap;
             }
 
+            float fieldWidth = Mathf.Max(0f, viewWidth - ReadPadLeft - ReadPadRight);
             if (!IsComposite(cell))
             {
                 snap.Composite = false;
+                float height = TableCellPropertyGUI.GetHeight(cell, fieldWidth);
                 snap.Lines = new[]
                 {
-                    new ReadLine { Value = Format(cell) }
+                    new ReadLine
+                    {
+                        Value = Format(cell),
+                        Height = height,
+                        Wrap = TableCellPropertyGUI.IsWrappedText(cell)
+                    }
                 };
+                snap.ContentHeight = ContentPadTop + height + ContentPadBottom;
                 return snap;
             }
 
@@ -309,16 +406,38 @@ namespace Framework.Editor
                 float width = TableCellLayout.MeasureLabelWidth(name);
                 if (width > widest)
                     widest = width;
-                lines.Add(new ReadLine
-                {
-                    Name = name,
-                    Value = Format(children[i])
-                });
+                lines.Add(new ReadLine { Name = name });
             }
 
+            float labelWidth = ShowsFieldNamesInCell ? TableCellLayout.ResolveAlignedLabelWidth(widest, viewWidth) : 0f;
+            float controlWidth = ControlWidth(fieldWidth, labelWidth);
+            float contentHeight = ContentPadTop + ContentPadBottom;
+            int drawn = 0;
+            int lineIndex = 0;
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (!IsSingle(children[i]))
+                    continue;
+                float height = TableCellPropertyGUI.GetHeight(children[i], controlWidth);
+                ReadLine line = lines[lineIndex];
+                line.Value = Format(children[i]);
+                line.Height = height;
+                line.Wrap = TableCellPropertyGUI.IsWrappedText(children[i]);
+                lines[lineIndex] = line;
+                lineIndex++;
+                if (drawn > 0)
+                    contentHeight += FieldGap;
+                contentHeight += height;
+                drawn++;
+            }
+
+            if (drawn == 0)
+                contentHeight = EmptyContentHeight();
+
             snap.Composite = true;
-            snap.LabelWidth = TableCellLayout.ResolveAlignedLabelWidth(widest, viewWidth);
+            snap.LabelWidth = labelWidth;
             snap.Lines = lines.ToArray();
+            snap.ContentHeight = contentHeight;
             return snap;
         }
 
@@ -330,19 +449,20 @@ namespace Framework.Editor
             _readCache.Clear();
         }
 
-        static void DrawReadLine(Rect content, float y, float line, float labelWidth, string name, string value, GUIStyle style)
+        static void DrawReadLine(Rect content, float y, float height, float labelWidth, string name, string value, GUIStyle style)
         {
+            float line = EditorGUIUtility.singleLineHeight;
             if (labelWidth > 0f && !string.IsNullOrEmpty(name))
             {
                 float nameWidth = Mathf.Max(0f, labelWidth - TableCellLayout.LabelGap);
-                GUI.Label(new Rect(content.x, y, nameWidth, line), name, style);
+                GUI.Label(new Rect(content.x, y, nameWidth, line), name, ClipStyle());
                 float valueX = content.x + labelWidth;
                 float valueWidth = Mathf.Max(0f, content.xMax - valueX);
-                GUI.Label(new Rect(valueX, y, valueWidth, line), value ?? string.Empty, style);
+                GUI.Label(new Rect(valueX, y, valueWidth, height), value ?? string.Empty, style);
                 return;
             }
 
-            GUI.Label(new Rect(content.x, y, content.width, line), value ?? string.Empty, style);
+            GUI.Label(new Rect(content.x, y, content.width, height), value ?? string.Empty, style);
         }
 
         static GUIStyle ClipStyle()
@@ -357,6 +477,21 @@ namespace Framework.Editor
             }
 
             return _clipStyle;
+        }
+
+        static GUIStyle WrapStyle()
+        {
+            if (_wrapStyle == null)
+            {
+                _wrapStyle = new GUIStyle(EditorStyles.label)
+                {
+                    clipping = TextClipping.Clip,
+                    wordWrap = true,
+                    alignment = TextAnchor.UpperLeft
+                };
+            }
+
+            return _wrapStyle;
         }
 
         static string Format(SerializedProperty property)
@@ -384,18 +519,19 @@ namespace Framework.Editor
             }
         }
 
-        void Add(SerializedProperty property, float x, ref float y, float width, float line)
+        void Add(SerializedProperty property, float x, ref float y, float width, float controlWidth)
         {
             if (property == null)
                 return;
-            string name = LabelName(property);
+            string name = ShowsFieldNamesInCell ? LabelName(property) : string.Empty;
+            float height = TableCellPropertyGUI.GetHeight(property, controlWidth);
             _fields.Add(new FieldSlot
             {
-                Rect = new Rect(x, y, width, line),
+                Rect = new Rect(x, y, width, height),
                 Property = property,
                 Label = string.IsNullOrEmpty(name) ? GUIContent.none : new GUIContent(name)
             });
-            y += line + FieldGap;
+            y += height + FieldGap;
         }
 
         void RememberClickedField(TableContext context)
@@ -423,7 +559,7 @@ namespace Framework.Editor
             Vector2 mouse = UnityEngine.Event.current.mousePosition;
             if (!context.Rect.Contains(mouse))
                 return null;
-            if (Overflows(context.Rect) && ScrollBarRect(context.Rect).Contains(mouse))
+            if (Overflows(context) && ScrollBarRect(context.Rect).Contains(mouse))
                 return null;
 
             int index = Hit(mouse);
@@ -469,65 +605,203 @@ namespace Framework.Editor
         {
             if (context == null)
                 return;
-            if (_fieldCountGeneration == context.ContentGeneration)
+            if (_layoutGeneration == context.ContentGeneration)
                 return;
-            _fieldCountGeneration = context.ContentGeneration;
-            _fieldCount = -1;
+            _layoutGeneration = context.ContentGeneration;
+            _maxHeightGeneration = -1;
             ClearReadCache(context.ContentGeneration);
         }
 
-        float ContentHeight()
+        void RememberLayout(TableContext context)
         {
-            int lines = Mathf.Max(1, DrawnFieldCount());
-            float line = EditorGUIUtility.singleLineHeight;
-            return ContentPadTop + lines * line + (lines - 1) * FieldGap + ContentPadBottom;
+            if (context == null)
+                return;
+            _layoutShowNames = ShowsFieldNamesInCell;
+            float width = Mathf.Max(0f, context.Rect.width - EditPad * 2f);
+            if (width > 1f)
+                _layoutFieldWidth = width;
         }
 
-        int DrawnFieldCount()
+        float MaxContentHeight()
         {
-            if (_fieldCount >= 0)
-                return _fieldCount;
+            int generation = _layoutGeneration;
+            if (_maxHeightGeneration == generation
+                && _maxContentHeight > 1f
+                && _maxHeightShowNames == _layoutShowNames
+                && Mathf.Approximately(_maxHeightFieldWidth, _layoutFieldWidth))
+                return _maxContentHeight;
 
-            _fieldCount = 1;
-            if (_model == null)
-                return _fieldCount;
-
-            for (int row = 0; row < _model.RowCount; row++)
+            float max = EmptyContentHeight();
+            if (_model != null && _table != null)
             {
-                for (int column = 0; column < _model.ColumnCount; column++)
+                for (int row = 0; row < _table.RowCount; row++)
                 {
-                    if (!_model.HasCell(row, column))
-                        continue;
-                    SerializedProperty cell = _model.GetCell(row, column);
-                    if (cell == null)
-                        continue;
-                    _fieldCount = CountDrawnFields(cell);
-                    return _fieldCount;
+                    for (int column = 0; column < _table.ColumnCount; column++)
+                    {
+                        if (!_model.HasCell(row, column))
+                            continue;
+                        SerializedProperty cell = _model.GetCell(row, column);
+                        if (cell == null)
+                            continue;
+                        float height = MeasureCellHeight(cell, _layoutFieldWidth, _layoutShowNames);
+                        if (height > max)
+                            max = height;
+                    }
                 }
             }
 
-            return _fieldCount;
+            _maxContentHeight = max;
+            _maxHeightGeneration = generation;
+            _maxHeightFieldWidth = _layoutFieldWidth;
+            _maxHeightShowNames = _layoutShowNames;
+            return max;
         }
 
-        static int CountDrawnFields(SerializedProperty cell)
+        float CellContentHeight(TableContext context)
         {
-            if (!IsComposite(cell))
-                return 1;
+            if (context == null)
+                return EmptyContentHeight();
 
-            int count = 0;
+            SerializedProperty cell = _model != null ? _model.GetCell(context.Row, context.Column) : null;
+            if (cell == null)
+                return EmptyContentHeight();
+
+            float fieldWidth = Mathf.Max(0f, context.Rect.width - EditPad * 2f);
+            return MeasureCellHeight(cell, fieldWidth, ShowsFieldNamesInCell);
+        }
+
+        float MeasureCellHeight(SerializedProperty cell, float fieldWidth, bool showNames)
+        {
+            CollectFieldHeights(cell, fieldWidth, showNames, _measureHeights);
+            if (_measureHeights.Count == 0)
+                return EmptyContentHeight();
+
+            float height = ContentPadTop + ContentPadBottom;
+            for (int i = 0; i < _measureHeights.Count; i++)
+            {
+                if (i > 0)
+                    height += FieldGap;
+                height += _measureHeights[i];
+            }
+
+            return height;
+        }
+
+        void CollectFieldHeights(SerializedProperty cell, float fieldWidth, bool showNames, List<float> heights)
+        {
+            heights.Clear();
+            if (cell == null)
+                return;
+
+            float labelWidth = showNames ? MeasureCellLabelWidth(cell, fieldWidth) : 0f;
+            float controlWidth = ControlWidth(fieldWidth, labelWidth);
+            if (!IsComposite(cell))
+            {
+                heights.Add(TableCellPropertyGUI.GetHeight(cell, controlWidth));
+                return;
+            }
+
             List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(cell, true);
             for (int i = 0; i < children.Count; i++)
             {
-                if (IsSingle(children[i]))
-                    count++;
+                if (!IsSingle(children[i]))
+                    continue;
+                heights.Add(TableCellPropertyGUI.GetHeight(children[i], controlWidth));
             }
-
-            return Mathf.Max(1, count);
         }
 
-        bool Overflows(Rect rect)
+        static void MergeMaxHeights(List<float> target, List<float> source)
         {
-            return ContentHeight() > rect.height + 0.01f;
+            for (int i = 0; i < source.Count; i++)
+            {
+                if (i >= target.Count)
+                    target.Add(source[i]);
+                else if (source[i] > target[i])
+                    target[i] = source[i];
+            }
+        }
+
+        float MeasureCellLabelWidth(SerializedProperty cell, float fieldWidth)
+        {
+            float widest = 0f;
+            if (cell == null)
+                return 0f;
+
+            if (!IsComposite(cell))
+                widest = TableCellLayout.MeasureLabelWidth(LabelName(cell));
+            else
+            {
+                List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(cell, true);
+                for (int i = 0; i < children.Count; i++)
+                {
+                    if (!IsSingle(children[i]))
+                        continue;
+                    float width = TableCellLayout.MeasureLabelWidth(LabelName(children[i]));
+                    if (width > widest)
+                        widest = width;
+                }
+            }
+
+            return TableCellLayout.ResolveAlignedLabelWidth(widest, fieldWidth);
+        }
+
+        static float ControlWidth(float fieldWidth, float labelWidth)
+        {
+            if (labelWidth <= 0f)
+                return Mathf.Max(0f, fieldWidth);
+            return Mathf.Max(0f, fieldWidth - labelWidth - PrefixPadding);
+        }
+
+        static float EmptyContentHeight()
+        {
+            float line = EditorGUIUtility.singleLineHeight;
+            return ContentPadTop + line + ContentPadBottom;
+        }
+
+        SerializedProperty FindSampleCell(int row)
+        {
+            if (_model == null || _table == null)
+                return null;
+
+            if (row >= 0)
+            {
+                SerializedProperty inRow = FindSampleCellInRow(row);
+                if (inRow != null)
+                    return inRow;
+            }
+
+            for (int r = 0; r < _table.RowCount; r++)
+            {
+                SerializedProperty cell = FindSampleCellInRow(r);
+                if (cell != null)
+                    return cell;
+            }
+
+            return null;
+        }
+
+        SerializedProperty FindSampleCellInRow(int row)
+        {
+            if (_model == null || _table == null || row < 0 || row >= _table.RowCount)
+                return null;
+
+            for (int column = 0; column < _table.ColumnCount; column++)
+            {
+                if (!_model.HasCell(row, column))
+                    continue;
+                SerializedProperty cell = _model.GetCell(row, column);
+                if (cell != null)
+                    return cell;
+            }
+
+            return null;
+        }
+
+        bool Overflows(TableContext context)
+        {
+            if (context == null)
+                return false;
+            return CellContentHeight(context) > context.Rect.height + 0.01f;
         }
 
         static float ScrollBarWidth()
@@ -565,7 +839,7 @@ namespace Framework.Editor
 
         float ClampScroll(TableContext context, float scroll, float viewHeight)
         {
-            float max = Mathf.Max(0f, ContentHeight() - viewHeight);
+            float max = Mathf.Max(0f, CellContentHeight(context) - viewHeight);
             if (scroll < 0f)
                 return 0f;
             if (scroll > max)

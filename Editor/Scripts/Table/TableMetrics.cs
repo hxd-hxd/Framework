@@ -9,14 +9,14 @@ namespace Framework.Editor
     /// 行高：专属设置优先。未强制默认行高时，内容行高可作下限或直接采用；强制后默认行高排在单元格前面。
     /// 只有虚单元格的行没有专属行高时，默认设置行高排在单元格内容行高前面。
     /// 列宽：专属设置，否则设置默认值，否则代码固定值。
-    /// 行头列宽由行头申报，不小于最小宽度。左侧冻结区宽度跟着行头列宽走。
+    /// 固定列宽由各列申报。左侧冻结区宽度跟着可见固定列的总宽走。
     /// </summary>
     public sealed class TableMetrics
     {
         public const float GridLine = 2f;
         /// <summary>行头列的最小宽度。实际宽度由行头按标题和附属内容申报，不会小于这个值。</summary>
         public const float RowHeaderWidth = 72f;
-        public const float MinColumnWidth = 120f;
+        public const float MinColumnWidth = 40f;
         public const float MaxColumnWidth = 560f;
         public const float MinRowHeight = 22f;
         public const float MaxRowHeight = 360f;
@@ -27,7 +27,7 @@ namespace Framework.Editor
         public const float ToolButtonSize = 14f;
         public const float FrozenHeight = GridLine + ToolSize + GridLine + ColHeaderHeight + GridLine;
 
-        float _rowHeaderWidth = RowHeaderWidth;
+        float[] _fixedColumnWidths = { RowHeaderWidth };
 
         bool _hasSettingsDefault;
         float _settingsRowHeight;
@@ -43,16 +43,56 @@ namespace Framework.Editor
         bool[] _columnExclusive;
         float[] _columnWidths;
 
-        /// <summary>当前行头列宽度。未申报前用最小宽度。</summary>
+        /// <summary>当前行头列宽度。未申报前用最小宽度。行头是第一条固定列。</summary>
         public float CurrentRowHeaderWidth
         {
-            get { return _rowHeaderWidth; }
+            get { return FixedColumnWidth(0); }
         }
 
-        /// <summary>左侧冻结区宽度，含工具头、行头和两侧网格线。</summary>
+        /// <summary>本帧可见固定列数量。</summary>
+        public int FixedColumnCount
+        {
+            get { return _fixedColumnWidths != null ? _fixedColumnWidths.Length : 0; }
+        }
+
+        /// <summary>左侧冻结区宽度，含工具头、全部可见固定列和网格线。</summary>
         public float FrozenWidth
         {
-            get { return GridLine + ToolSize + GridLine + _rowHeaderWidth + GridLine; }
+            get
+            {
+                float width = GridLine + ToolSize;
+                int count = FixedColumnCount;
+                for (int i = 0; i < count; i++)
+                    width += GridLine + _fixedColumnWidths[i];
+                return width + GridLine;
+            }
+        }
+
+        /// <summary>可见固定列的内容宽度。越界时返回 0。</summary>
+        public float FixedColumnWidth(int index)
+        {
+            if (_fixedColumnWidths == null || index < 0 || index >= _fixedColumnWidths.Length)
+                return 0f;
+            return _fixedColumnWidths[index];
+        }
+
+        /// <summary>采用本帧可见固定列申报的宽度。没有可见列时仍留出行头最小宽度。</summary>
+        public void SetFixedColumnWidths(System.Collections.Generic.IList<float> widths)
+        {
+            int count = widths != null ? widths.Count : 0;
+            if (count <= 0)
+            {
+                _fixedColumnWidths = new[] { RowHeaderWidth };
+                return;
+            }
+
+            if (_fixedColumnWidths == null || _fixedColumnWidths.Length != count)
+                _fixedColumnWidths = new float[count];
+            for (int i = 0; i < count; i++)
+            {
+                float width = widths[i];
+                _fixedColumnWidths[i] = width < 1f ? 1f : width;
+            }
         }
 
         /// <summary>采用行头申报的宽度。小于最小宽度时仍用最小宽度。</summary>
@@ -60,7 +100,10 @@ namespace Framework.Editor
         {
             if (width < RowHeaderWidth)
                 width = RowHeaderWidth;
-            _rowHeaderWidth = width;
+            if (_fixedColumnWidths == null || _fixedColumnWidths.Length == 0)
+                _fixedColumnWidths = new[] { width };
+            else
+                _fixedColumnWidths[0] = width;
         }
 
         /// <summary>没有专属列宽时使用的宽度。有设置默认值用设置，否则用代码固定值。</summary>
@@ -192,10 +235,21 @@ namespace Framework.Editor
             _forceDefaultRowHeight = force;
         }
 
+        /// <summary>当前专属行高数组长度。虚行上的专属行高也会把这个长度撑开。</summary>
+        public int ExclusiveRowCapacity
+        {
+            get { return _rowExclusive != null ? _rowExclusive.Length : 0; }
+        }
+
+        /// <summary>当前专属列宽数组长度。虚列上的专属列宽也会把这个长度撑开。</summary>
+        public int ExclusiveColumnCapacity
+        {
+            get { return _columnExclusive != null ? _columnExclusive.Length : 0; }
+        }
+
         public void ReplaceExclusiveRows(int count, Dictionary<int, float> keyedByTableKey)
         {
-            if (count < 0)
-                count = 0;
+            count = ExpandCountToKeys(count, keyedByTableKey);
             _rowExclusive = new bool[count];
             _rowHeights = new float[count];
             EnsureRowHasRealCell(count);
@@ -213,8 +267,7 @@ namespace Framework.Editor
 
         public void ReplaceExclusiveColumns(int count, Dictionary<int, float> keyedByTableKey)
         {
-            if (count < 0)
-                count = 0;
+            count = ExpandCountToKeys(count, keyedByTableKey);
             _columnExclusive = new bool[count];
             _columnWidths = new float[count];
             if (keyedByTableKey == null)
@@ -227,6 +280,23 @@ namespace Framework.Editor
                 _columnExclusive[i] = true;
                 _columnWidths[i] = ClampColumnWidth(width);
             }
+        }
+
+        static int ExpandCountToKeys(int count, Dictionary<int, float> keyedByTableKey)
+        {
+            if (count < 0)
+                count = 0;
+            if (keyedByTableKey == null)
+                return count;
+
+            foreach (KeyValuePair<int, float> pair in keyedByTableKey)
+            {
+                int index = TableEditorIndex.ToIndex(pair.Key);
+                if (index + 1 > count)
+                    count = index + 1;
+            }
+
+            return count;
         }
 
         public void EnsureColumns(int count)

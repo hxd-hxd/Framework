@@ -31,7 +31,7 @@ namespace Framework.Table
         private bool _expandFieldsByColumn;
 
         [SerializeField]
-        private float _defaultRowHight = 46, _defaultColumnWidth = 80;
+        private float _defaultRowHight = 23, _defaultColumnWidth = 80;
 
         [SerializeField]
         private DictionarySerializable<int, float> _rowsHight, _columnsWidth, _fieldColumnsWidth;

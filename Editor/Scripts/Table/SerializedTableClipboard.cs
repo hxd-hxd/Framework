@@ -58,8 +58,15 @@ namespace Framework.Editor
             // 字典格子在 HideInInspector 的 _entries 下面。GetEndProperty 在这种路径上可能停不住，
             // 拖动替换松手后 Capture 会一直往整份资源后面扫。按深度只收直接子字段。
             List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(property, false);
-            for (int i = 0; i < children.Count; i++)
-                snapshot.children.Add(Capture(children[i]));
+            try
+            {
+                for (int i = 0; i < children.Count; i++)
+                    snapshot.children.Add(Capture(children[i]));
+            }
+            finally
+            {
+                TypePool.root.Return(children);
+            }
 
             return snapshot;
         }
@@ -1181,13 +1188,22 @@ namespace Framework.Editor
             if (snapshot == null)
                 return string.Empty;
 
-            System.Text.StringBuilder text = new System.Text.StringBuilder();
-            text.Append("LevelCfgTableItem");
-            AppendSnapshotLines(text, snapshot, string.Empty);
-            return text.ToString();
+            System.Text.StringBuilder text = TypePool.root.Get<System.Text.StringBuilder>();
+            System.Text.StringBuilder path = TypePool.root.Get<System.Text.StringBuilder>();
+            try
+            {
+                text.Append("LevelCfgTableItem");
+                AppendSnapshotLines(text, snapshot, path);
+                return text.ToString();
+            }
+            finally
+            {
+                TypePool.root.Return(text);
+                TypePool.root.Return(path);
+            }
         }
 
-        static void AppendSnapshotLines(System.Text.StringBuilder text, PropertySnapshot snapshot, string path)
+        static void AppendSnapshotLines(System.Text.StringBuilder text, PropertySnapshot snapshot, System.Text.StringBuilder path)
         {
             if (snapshot == null)
                 return;
@@ -1197,8 +1213,12 @@ namespace Framework.Editor
                 for (int i = 0; i < snapshot.children.Count; i++)
                 {
                     PropertySnapshot child = snapshot.children[i];
-                    string childPath = string.IsNullOrEmpty(path) ? child.childName : path + "." + child.childName;
-                    AppendSnapshotLines(text, child, childPath);
+                    int saved = path.Length;
+                    if (saved > 0)
+                        path.Append('.');
+                    path.Append(child.childName);
+                    AppendSnapshotLines(text, child, path);
+                    path.Length = saved;
                 }
 
                 return;
@@ -1240,16 +1260,26 @@ namespace Framework.Editor
                 return null;
 
             SerializedProperty current = root;
-            string[] parts = relativePath.Split('.');
-            for (int i = 0; i < parts.Length; i++)
+            int start = 0;
+            while (start <= relativePath.Length)
             {
-                string part = parts[i];
+                int dot = relativePath.IndexOf('.', start);
+                int end = dot >= 0 ? dot : relativePath.Length;
+                if (end <= start)
+                    return null;
+
+                string part = relativePath.Substring(start, end - start);
                 if (part == "Array")
                 {
-                    if (i + 1 >= parts.Length)
+                    if (dot < 0)
                         return null;
-                    i++;
-                    string data = parts[i];
+                    start = dot + 1;
+                    dot = relativePath.IndexOf('.', start);
+                    end = dot >= 0 ? dot : relativePath.Length;
+                    if (end <= start)
+                        return null;
+
+                    string data = relativePath.Substring(start, end - start);
                     if (!data.StartsWith("data[") || !data.EndsWith("]"))
                         return null;
                     int index;
@@ -1258,12 +1288,17 @@ namespace Framework.Editor
                     if (!current.isArray || index < 0 || index >= current.arraySize)
                         return null;
                     current = current.GetArrayElementAtIndex(index);
-                    continue;
+                }
+                else
+                {
+                    current = current.FindChild(part);
+                    if (current == null)
+                        return null;
                 }
 
-                current = current.FindChild(part);
-                if (current == null)
-                    return null;
+                if (dot < 0)
+                    break;
+                start = dot + 1;
             }
 
             return current;

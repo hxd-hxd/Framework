@@ -23,11 +23,21 @@ namespace Framework.Editor
         readonly List<FieldSlot> _fields = new List<FieldSlot>(4);
         readonly Dictionary<long, float> _scrollY = new Dictionary<long, float>();
         readonly Dictionary<long, ReadSnapshot> _readCache = new Dictionary<long, ReadSnapshot>();
+        readonly Dictionary<int, GUIContent[]> _rowNameCache = new Dictionary<int, GUIContent[]>();
+        readonly Dictionary<int, GUIContent[]> _columnNameCache = new Dictionary<int, GUIContent[]>();
+        readonly Dictionary<int, float[]> _rowHeightCache = new Dictionary<int, float[]>();
+        readonly Dictionary<long, CachedHeight> _contentHeightCache = new Dictionary<long, CachedHeight>();
         readonly List<float> _measureHeights = new List<float>(8);
         static GUIStyle _clipStyle;
         static GUIStyle _wrapStyle;
         int _layoutGeneration = -1;
         int _readGeneration = -1;
+        int _nameCacheGeneration = -1;
+        int _heightCacheGeneration = -1;
+        int _preparedRow = -1;
+        int _preparedColumn = -1;
+        int _preparedField = -1;
+        int _preparedGeneration = -1;
         int _maxHeightGeneration = -1;
         float _maxContentHeight;
         float _maxHeightFieldWidth;
@@ -70,6 +80,12 @@ namespace Framework.Editor
             public ReadLine[] Lines;
         }
 
+        struct CachedHeight
+        {
+            public float RectWidth;
+            public float Height;
+        }
+
         public override bool DeclaresContentRowHeight
         {
             get { return true; }
@@ -92,12 +108,36 @@ namespace Framework.Editor
 
         public override void CopyRowFieldNames(int row, List<GUIContent> names)
         {
+            if (names == null)
+                return;
+
+            EnsureNameCache();
+            GUIContent[] cached;
+            if (_rowNameCache.TryGetValue(row, out cached))
+            {
+                CopyNames(cached, names);
+                return;
+            }
+
             CopyCellFieldNames(FindSampleCell(row), names);
+            _rowNameCache[row] = names.ToArray();
         }
 
         public override void CopyViewColumnFieldNames(int viewColumn, List<GUIContent> names)
         {
+            if (names == null)
+                return;
+
+            EnsureNameCache();
+            GUIContent[] cached;
+            if (_columnNameCache.TryGetValue(viewColumn, out cached))
+            {
+                CopyNames(cached, names);
+                return;
+            }
+
             CopyCellFieldNames(FindSampleCellInColumn(viewColumn), names);
+            _columnNameCache[viewColumn] = names.ToArray();
         }
 
         void CopyCellFieldNames(SerializedProperty cell, List<GUIContent> names)
@@ -115,11 +155,18 @@ namespace Framework.Editor
             }
 
             List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(cell, true);
-            for (int i = 0; i < children.Count; i++)
+            try
             {
-                if (!IsSingle(children[i]))
-                    continue;
-                names.Add(new GUIContent(LabelName(children[i])));
+                for (int i = 0; i < children.Count; i++)
+                {
+                    if (!IsSingle(children[i]))
+                        continue;
+                    names.Add(new GUIContent(LabelName(children[i])));
+                }
+            }
+            finally
+            {
+                TypePool.root.Return(children);
             }
         }
 
@@ -128,6 +175,15 @@ namespace Framework.Editor
             if (heights == null)
                 return;
             heights.Clear();
+
+            EnsureNameCache();
+            float[] cachedHeights;
+            if (_rowHeightCache.TryGetValue(row, out cachedHeights) && cachedHeights != null)
+            {
+                for (int i = 0; i < cachedHeights.Length; i++)
+                    heights.Add(cachedHeights[i]);
+                return;
+            }
 
             bool any = false;
             if (_model != null && _table != null && row >= 0 && row < _table.RowCount)
@@ -145,13 +201,14 @@ namespace Framework.Editor
                 }
             }
 
-            if (any)
-                return;
+            if (!any)
+            {
+                SerializedProperty sample = FindSampleCell(row);
+                if (sample != null)
+                    CollectFieldHeights(sample, _layoutFieldWidth, _layoutShowNames, heights);
+            }
 
-            SerializedProperty sample = FindSampleCell(row);
-            if (sample == null)
-                return;
-            CollectFieldHeights(sample, _layoutFieldWidth, _layoutShowNames, heights);
+            _rowHeightCache[row] = heights.ToArray();
         }
 
         public override void SyncContent(int generation)
@@ -161,6 +218,9 @@ namespace Framework.Editor
             _layoutGeneration = generation;
             _maxHeightGeneration = -1;
             ClearReadCache(generation);
+            ClearNameCache(generation);
+            ClearContentHeightCache(generation);
+            _preparedGeneration = -1;
         }
 
         public override void Prepare(TableContext context)
@@ -169,13 +229,17 @@ namespace Framework.Editor
             RememberGeneration(context);
             RememberLayout(context);
             _fields.Clear();
+            _preparedRow = context != null ? context.Row : -1;
+            _preparedColumn = context != null ? context.Column : -1;
+            _preparedField = context != null ? context.FieldIndex : -1;
+            _preparedGeneration = context != null ? context.ContentGeneration : -1;
             if (!ShowsEditor(context))
                 return;
             SerializedProperty cell = _model != null ? _model.GetCell(context.Row, context.Column) : null;
             if (cell == null)
                 return;
 
-            float bar = Overflows(context) ? ScrollBarWidth() : 0f;
+            float bar = CellContentHeight(context) > context.Rect.height + 0.01f ? ScrollBarWidth() : 0f;
             float scroll = CurrentScroll(context, context.Rect.height);
             float x = context.Rect.x + EditPad;
             float y = context.Rect.y + ContentPadTop - scroll;
@@ -192,11 +256,18 @@ namespace Framework.Editor
             if (IsComposite(cell))
             {
                 List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(cell, true);
-                for (int i = 0; i < children.Count; i++)
+                try
                 {
-                    if (!IsSingle(children[i]))
-                        continue;
-                    Add(children[i], x, ref y, width, ControlWidth(width, labelWidth));
+                    for (int i = 0; i < children.Count; i++)
+                    {
+                        if (!IsSingle(children[i]))
+                            continue;
+                        Add(children[i], x, ref y, width, ControlWidth(width, labelWidth));
+                    }
+                }
+                finally
+                {
+                    TypePool.root.Return(children);
                 }
                 return;
             }
@@ -282,7 +353,7 @@ namespace Framework.Editor
 
             TryHandleWheel(context);
 
-            if (ShowsEditor(context))
+            if (ShowsEditor(context) && !PreparedFor(context))
                 Prepare(context);
 
             RememberClickedField(context);
@@ -425,49 +496,63 @@ namespace Framework.Editor
             }
 
             List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(cell, true);
-            List<ReadLine> lines = new List<ReadLine>(children.Count);
-            float widest = 0f;
-            for (int i = 0; i < children.Count; i++)
+            try
             {
-                if (!IsSingle(children[i]))
-                    continue;
-                string name = LabelName(children[i]);
-                float width = TableCellLayout.MeasureLabelWidth(name);
-                if (width > widest)
-                    widest = width;
-                lines.Add(new ReadLine { Name = name });
-            }
+                List<ReadLine> lines = TypePool.root.GetList<ReadLine>();
+                try
+                {
+                    float widest = 0f;
+                    for (int i = 0; i < children.Count; i++)
+                    {
+                        if (!IsSingle(children[i]))
+                            continue;
+                        string name = LabelName(children[i]);
+                        float width = TableCellLayout.MeasureLabelWidth(name);
+                        if (width > widest)
+                            widest = width;
+                        lines.Add(new ReadLine { Name = name });
+                    }
 
-            float labelWidth = ShowsFieldNamesInCell ? TableCellLayout.ResolveAlignedLabelWidth(widest, viewWidth) : 0f;
-            float controlWidth = ControlWidth(fieldWidth, labelWidth);
-            float contentHeight = ContentPadTop + ContentPadBottom;
-            int drawn = 0;
-            int lineIndex = 0;
-            for (int i = 0; i < children.Count; i++)
+                    float labelWidth = ShowsFieldNamesInCell ? TableCellLayout.ResolveAlignedLabelWidth(widest, viewWidth) : 0f;
+                    float controlWidth = ControlWidth(fieldWidth, labelWidth);
+                    float contentHeight = ContentPadTop + ContentPadBottom;
+                    int drawn = 0;
+                    int lineIndex = 0;
+                    for (int i = 0; i < children.Count; i++)
+                    {
+                        if (!IsSingle(children[i]))
+                            continue;
+                        float height = TableCellPropertyGUI.GetHeight(children[i], controlWidth);
+                        ReadLine line = lines[lineIndex];
+                        line.Value = Format(children[i]);
+                        line.Height = height;
+                        line.Wrap = TableCellPropertyGUI.IsWrappedText(children[i]);
+                        lines[lineIndex] = line;
+                        lineIndex++;
+                        if (drawn > 0)
+                            contentHeight += FieldGap;
+                        contentHeight += height;
+                        drawn++;
+                    }
+
+                    if (drawn == 0)
+                        contentHeight = EmptyContentHeight();
+
+                    snap.Composite = true;
+                    snap.LabelWidth = labelWidth;
+                    snap.Lines = lines.ToArray();
+                    snap.ContentHeight = contentHeight;
+                    return snap;
+                }
+                finally
+                {
+                    TypePool.root.Return(lines);
+                }
+            }
+            finally
             {
-                if (!IsSingle(children[i]))
-                    continue;
-                float height = TableCellPropertyGUI.GetHeight(children[i], controlWidth);
-                ReadLine line = lines[lineIndex];
-                line.Value = Format(children[i]);
-                line.Height = height;
-                line.Wrap = TableCellPropertyGUI.IsWrappedText(children[i]);
-                lines[lineIndex] = line;
-                lineIndex++;
-                if (drawn > 0)
-                    contentHeight += FieldGap;
-                contentHeight += height;
-                drawn++;
+                TypePool.root.Return(children);
             }
-
-            if (drawn == 0)
-                contentHeight = EmptyContentHeight();
-
-            snap.Composite = true;
-            snap.LabelWidth = labelWidth;
-            snap.Lines = lines.ToArray();
-            snap.ContentHeight = contentHeight;
-            return snap;
         }
 
         void ClearReadCache(int generation)
@@ -639,17 +724,37 @@ namespace Framework.Editor
             _layoutGeneration = context.ContentGeneration;
             _maxHeightGeneration = -1;
             ClearReadCache(context.ContentGeneration);
+            ClearNameCache(context.ContentGeneration);
+            ClearContentHeightCache(context.ContentGeneration);
+            _preparedGeneration = -1;
         }
 
         void RememberLayout(TableContext context)
         {
             if (context == null)
                 return;
-            _layoutShowNames = ShowsFieldNamesInCell;
-            _layoutExpand = ExpandFieldsByColumn;
+            bool showNames = ShowsFieldNamesInCell;
+            bool expand = ExpandFieldsByColumn;
+            if (_layoutShowNames != showNames || _layoutExpand != expand)
+            {
+                ClearNameCache(_layoutGeneration);
+                ClearContentHeightCache(_layoutGeneration);
+                _maxHeightGeneration = -1;
+            }
+
+            _layoutShowNames = showNames;
+            _layoutExpand = expand;
             float width = Mathf.Max(0f, context.Rect.width - EditPad * 2f);
-            if (width > 1f)
+            if (width > 1f && !Mathf.Approximately(_layoutFieldWidth, width))
+            {
                 _layoutFieldWidth = width;
+                _rowHeightCache.Clear();
+                _maxHeightGeneration = -1;
+            }
+            else if (width > 1f)
+            {
+                _layoutFieldWidth = width;
+            }
         }
 
         float MaxContentHeight()
@@ -694,6 +799,19 @@ namespace Framework.Editor
             if (context == null)
                 return EmptyContentHeight();
 
+            ClearContentHeightCache(context.ContentGeneration);
+            long key = CellKey(context.Row, context.Column, ExpandFieldsByColumn ? context.FieldIndex : 0);
+            CachedHeight cached;
+            if (_contentHeightCache.TryGetValue(key, out cached) && Mathf.Approximately(cached.RectWidth, context.Rect.width))
+                return cached.Height;
+
+            float height = MeasureContextHeight(context);
+            _contentHeightCache[key] = new CachedHeight { RectWidth = context.Rect.width, Height = height };
+            return height;
+        }
+
+        float MeasureContextHeight(TableContext context)
+        {
             SerializedProperty cell = _model != null ? _model.GetCell(context.Row, context.Column) : null;
             if (cell == null)
                 return EmptyContentHeight();
@@ -758,11 +876,18 @@ namespace Framework.Editor
             }
 
             List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(cell, true);
-            for (int i = 0; i < children.Count; i++)
+            try
             {
-                if (!IsSingle(children[i]))
-                    continue;
-                heights.Add(TableCellPropertyGUI.GetHeight(children[i], controlWidth));
+                for (int i = 0; i < children.Count; i++)
+                {
+                    if (!IsSingle(children[i]))
+                        continue;
+                    heights.Add(TableCellPropertyGUI.GetHeight(children[i], controlWidth));
+                }
+            }
+            finally
+            {
+                TypePool.root.Return(children);
             }
         }
 
@@ -788,13 +913,20 @@ namespace Framework.Editor
             else
             {
                 List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(cell, true);
-                for (int i = 0; i < children.Count; i++)
+                try
                 {
-                    if (!IsSingle(children[i]))
-                        continue;
-                    float width = TableCellLayout.MeasureLabelWidth(LabelName(children[i]));
-                    if (width > widest)
-                        widest = width;
+                    for (int i = 0; i < children.Count; i++)
+                    {
+                        if (!IsSingle(children[i]))
+                            continue;
+                        float width = TableCellLayout.MeasureLabelWidth(LabelName(children[i]));
+                        if (width > widest)
+                            widest = width;
+                    }
+                }
+                finally
+                {
+                    TypePool.root.Return(children);
                 }
             }
 
@@ -881,17 +1013,24 @@ namespace Framework.Editor
                 return fieldIndex <= 0 ? cell : null;
 
             List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(cell, true);
-            int seen = 0;
-            for (int i = 0; i < children.Count; i++)
+            try
             {
-                if (!IsSingle(children[i]))
-                    continue;
-                if (seen == fieldIndex)
-                    return children[i];
-                seen++;
-            }
+                int seen = 0;
+                for (int i = 0; i < children.Count; i++)
+                {
+                    if (!IsSingle(children[i]))
+                        continue;
+                    if (seen == fieldIndex)
+                        return children[i];
+                    seen++;
+                }
 
-            return null;
+                return null;
+            }
+            finally
+            {
+                TypePool.root.Return(children);
+            }
         }
 
         bool Overflows(TableContext context)
@@ -949,6 +1088,47 @@ namespace Framework.Editor
             if (context == null)
                 return;
             _scrollY[CellKey(context.Row, context.Column, context.FieldIndex)] = scroll;
+        }
+
+        void EnsureNameCache()
+        {
+            if (_nameCacheGeneration == _layoutGeneration)
+                return;
+            ClearNameCache(_layoutGeneration);
+        }
+
+        void ClearNameCache(int generation)
+        {
+            _nameCacheGeneration = generation;
+            _rowNameCache.Clear();
+            _columnNameCache.Clear();
+            _rowHeightCache.Clear();
+        }
+
+        void ClearContentHeightCache(int generation)
+        {
+            if (_heightCacheGeneration == generation)
+                return;
+            _heightCacheGeneration = generation;
+            _contentHeightCache.Clear();
+        }
+
+        bool PreparedFor(TableContext context)
+        {
+            return context != null
+                && _preparedGeneration == context.ContentGeneration
+                && _preparedRow == context.Row
+                && _preparedColumn == context.Column
+                && _preparedField == context.FieldIndex;
+        }
+
+        static void CopyNames(GUIContent[] source, List<GUIContent> names)
+        {
+            names.Clear();
+            if (source == null)
+                return;
+            for (int i = 0; i < source.Length; i++)
+                names.Add(source[i]);
         }
 
         static long CellKey(int row, int column)

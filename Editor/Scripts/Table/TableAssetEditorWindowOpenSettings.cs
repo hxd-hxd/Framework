@@ -60,24 +60,31 @@ namespace Framework.Editor
         /// <summary>当前已打开表格窗口的实际类型。焦点窗口的类型排在前面。</summary>
         public static Type[] CollectOpenTableWindowTypes()
         {
-            var types = new List<Type>();
-            TableAssetEditorWindowBase host = FindTabHostWindow();
-            if (host != null)
-                types.Add(host.GetType());
-
-            TableAssetEditorWindowBase[] windows = Resources.FindObjectsOfTypeAll<TableAssetEditorWindowBase>();
-            for (int i = 0; i < windows.Length; i++)
+            List<Type> types = TypePool.root.GetList<Type>();
+            try
             {
-                TableAssetEditorWindowBase window = windows[i];
-                if (!IsShown(window))
-                    continue;
+                TableAssetEditorWindowBase host = FindTabHostWindow();
+                if (host != null)
+                    types.Add(host.GetType());
 
-                Type type = window.GetType();
-                if (!types.Contains(type))
-                    types.Add(type);
+                TableAssetEditorWindowBase[] windows = Resources.FindObjectsOfTypeAll<TableAssetEditorWindowBase>();
+                for (int i = 0; i < windows.Length; i++)
+                {
+                    TableAssetEditorWindowBase window = windows[i];
+                    if (!IsShown(window))
+                        continue;
+
+                    Type type = window.GetType();
+                    if (!types.Contains(type))
+                        types.Add(type);
+                }
+
+                return types.ToArray();
             }
-
-            return types.ToArray();
+            finally
+            {
+                TypePool.root.Return(types);
+            }
         }
 
         /// <summary>把新窗口加成宿主窗口所在标签组。成功返回 true。</summary>

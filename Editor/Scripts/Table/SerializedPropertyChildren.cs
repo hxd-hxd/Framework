@@ -15,10 +15,16 @@ namespace Framework.Editor
             if (parent == null || string.IsNullOrEmpty(name))
                 return null;
 
+            SerializedProperty cached;
+            if (TableSerializedLookupCache.TryFindChild(parent, name, out cached))
+                return cached;
+
             // 用深度判断直接子字段。按路径比较会在每次滑动时分配大量字符串。
+            SerializedProperty found = null;
             SerializedProperty iterator = parent.Copy();
             int depth = parent.depth;
             bool enterChildren = true;
+            var collected = TypePool.root.GetList<SerializedProperty>();
             while (iterator.Next(enterChildren))
             {
                 enterChildren = false;
@@ -26,28 +32,50 @@ namespace Framework.Editor
                     break;
                 if (iterator.depth > depth + 1)
                     continue;
-                if (iterator.name == name)
-                    return iterator.Copy();
+
+                SerializedProperty child = iterator.Copy();
+                collected.Add(child);
+                if (found == null && iterator.name == name)
+                    found = child.Copy();
             }
 
-            return null;
+            TableSerializedLookupCache.StoreChildren(parent, false, collected);
+            TypePool.root.Return(collected);
+            return found;
         }
 
+        /// <summary>
+        /// 复制直接子字段。返回的列表来自 <see cref="TypePool.root"/>，调用方用完必须 <c>TypePool.root.Return</c>。
+        /// 缓存里另存一份，不要把本方法返回的列表放进长期字段。
+        /// </summary>
         public static List<SerializedProperty> CopyDirectChildren(SerializedProperty parent, bool visibleOnly)
         {
             if (parent == null)
-                return new List<SerializedProperty>(8);
+                return TypePool.root.GetList<SerializedProperty>();
 
-            List<SerializedProperty> children = CollectDirectChildren(parent, visibleOnly);
+            List<SerializedProperty> cached;
+            if (TableSerializedLookupCache.TryGetChildren(parent, visibleOnly, out cached))
+                return cached;
+
+            var children = CollectDirectChildren(parent, visibleOnly);
             // 字典格子在 HideInInspector 的 _entries 下面。NextVisible 看不到这些子字段，但字段本身是要画的。
+            bool storedVisibleOnly = visibleOnly;
             if (visibleOnly && children.Count == 0 && parent.hasChildren)
+            {
+                TypePool.root.Return(children);
                 children = CollectDirectChildren(parent, false);
+                storedVisibleOnly = false;
+            }
+
+            TableSerializedLookupCache.StoreChildren(parent, visibleOnly, children);
+            if (storedVisibleOnly != visibleOnly)
+                TableSerializedLookupCache.StoreChildren(parent, false, children);
             return children;
         }
 
         static List<SerializedProperty> CollectDirectChildren(SerializedProperty parent, bool visibleOnly)
         {
-            List<SerializedProperty> children = new List<SerializedProperty>(8);
+            var children = TypePool.root.GetList<SerializedProperty>();
             SerializedProperty iterator = parent.Copy();
             int depth = parent.depth;
             bool enterChildren = true;

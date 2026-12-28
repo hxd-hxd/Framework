@@ -13,6 +13,10 @@ namespace Framework.Editor
         readonly Dictionary<int, float> _fieldColumns = new Dictionary<int, float>();
         bool _loaded;
         int _assetId;
+        int _rowsVersion;
+        int _columnsVersion;
+        int _fieldColumnsVersion;
+        bool _mapVersionsReady;
         float _rowDefault;
         float _columnDefault;
         bool _detailOpen;
@@ -139,9 +143,10 @@ namespace Framework.Editor
             int exclusiveRows = Mathf.Max(rowCount, metrics.ExclusiveRowCapacity);
             int exclusiveColumns = Mathf.Max(columnCount, metrics.ExclusiveColumnCapacity);
             int exclusiveFieldColumns = metrics.ExclusiveFieldColumnCapacity;
-            changed |= StoreExclusive(data.rowsHight, exclusiveRows, metrics.TryGetExclusiveRowHeight);
-            changed |= StoreExclusive(data.columnsWidth, exclusiveColumns, metrics.TryGetExclusiveColumnWidth);
-            changed |= StoreExclusive(data.fieldColumnsWidth, exclusiveFieldColumns, metrics.TryGetExclusiveFieldColumnWidth);
+            bool mapsChanged = StoreExclusive(data.rowsHight, exclusiveRows, metrics.TryGetExclusiveRowHeight);
+            mapsChanged |= StoreExclusive(data.columnsWidth, exclusiveColumns, metrics.TryGetExclusiveColumnWidth);
+            mapsChanged |= StoreExclusive(data.fieldColumnsWidth, exclusiveFieldColumns, metrics.TryGetExclusiveFieldColumnWidth);
+            changed |= mapsChanged;
 
             if (detail != null && _detailOpen != detail.Expanded)
             {
@@ -192,12 +197,15 @@ namespace Framework.Editor
                 changed = true;
             }
 
-            Remember(data);
+            if (changed)
+                Remember(data);
 
-            settings.FlushSizeMaps();
+            if (mapsChanged)
+                settings.FlushSizeMaps();
             if (!changed)
                 return;
             EditorUtility.SetDirty(settings);
+            TableSerializedLookupCache.NotifyAssetWritten();
         }
 
         static void RestoreDetailWidth(TableView view, float width)
@@ -214,9 +222,21 @@ namespace Framework.Editor
         void ApplySizes(TableMetrics metrics, TableSettingsData data, int rowCount, int columnCount)
         {
             metrics.BindSettingsDefaults(data.defaultRowHight, data.defaultColumnWidth);
-            metrics.ReplaceExclusiveRows(rowCount, Copy(data.rowsHight));
-            metrics.ReplaceExclusiveColumns(columnCount, Copy(data.columnsWidth));
-            metrics.ReplaceExclusiveFieldColumns(0, Copy(data.fieldColumnsWidth));
+            Dictionary<int, float> rows = Copy(data.rowsHight);
+            Dictionary<int, float> columns = Copy(data.columnsWidth);
+            Dictionary<int, float> fieldColumns = Copy(data.fieldColumnsWidth);
+            try
+            {
+                metrics.ReplaceExclusiveRows(rowCount, rows);
+                metrics.ReplaceExclusiveColumns(columnCount, columns);
+                metrics.ReplaceExclusiveFieldColumns(0, fieldColumns);
+            }
+            finally
+            {
+                TypePool.root.Return(rows);
+                TypePool.root.Return(columns);
+                TypePool.root.Return(fieldColumns);
+            }
             metrics.EnsureRows(rowCount);
             metrics.EnsureColumns(columnCount);
         }
@@ -226,6 +246,13 @@ namespace Framework.Editor
             if (!Mathf.Approximately(_rowDefault, data.defaultRowHight))
                 return true;
             if (!Mathf.Approximately(_columnDefault, data.defaultColumnWidth))
+                return true;
+            if (_mapVersionsReady
+                && _rowsVersion == MapVersion(data.rowsHight)
+                && _columnsVersion == MapVersion(data.columnsWidth)
+                && _fieldColumnsVersion == MapVersion(data.fieldColumnsWidth))
+                return false;
+            if (_mapVersionsReady)
                 return true;
             if (!SameMap(_rows, data.rowsHight))
                 return true;
@@ -241,6 +268,15 @@ namespace Framework.Editor
             Replace(_rows, data.rowsHight);
             Replace(_columns, data.columnsWidth);
             Replace(_fieldColumns, data.fieldColumnsWidth);
+            _rowsVersion = MapVersion(data.rowsHight);
+            _columnsVersion = MapVersion(data.columnsWidth);
+            _fieldColumnsVersion = MapVersion(data.fieldColumnsWidth);
+            _mapVersionsReady = true;
+        }
+
+        static int MapVersion(Framework.DictionarySerializable<int, float> values)
+        {
+            return values != null ? values.Version : 0;
         }
 
         static bool StoreExclusive(
@@ -252,44 +288,52 @@ namespace Framework.Editor
                 return false;
 
             bool changed = false;
-            var keep = new HashSet<int>();
-            for (int i = 0; i < count; i++)
+            HashSet<int> keep = TypePool.root.GetHashSet<int>();
+            List<int> stale = TypePool.root.GetList<int>();
+            try
             {
-                float size;
-                if (!get(i, out size))
-                    continue;
-
-                int key = TableEditorIndex.ToKey(i);
-                keep.Add(key);
-                float previous;
-                if (values.TryGetValue(key, out previous) && Mathf.Approximately(previous, size))
-                    continue;
-
-                values[key] = size;
-                changed = true;
-            }
-
-            var stale = new List<int>();
-            foreach (KeyValuePair<int, float> pair in values)
-            {
-                int index = TableEditorIndex.ToIndex(pair.Key);
-                if (index < 0)
+                for (int i = 0; i < count; i++)
                 {
-                    stale.Add(pair.Key);
-                    continue;
+                    float size;
+                    if (!get(i, out size))
+                        continue;
+
+                    int key = TableEditorIndex.ToKey(i);
+                    keep.Add(key);
+                    float previous;
+                    if (values.TryGetValue(key, out previous) && Mathf.Approximately(previous, size))
+                        continue;
+
+                    values[key] = size;
+                    changed = true;
                 }
 
-                if (index >= count || !keep.Contains(pair.Key))
-                    stale.Add(pair.Key);
-            }
+                foreach (KeyValuePair<int, float> pair in values)
+                {
+                    int index = TableEditorIndex.ToIndex(pair.Key);
+                    if (index < 0)
+                    {
+                        stale.Add(pair.Key);
+                        continue;
+                    }
 
-            for (int i = 0; i < stale.Count; i++)
+                    if (index >= count || !keep.Contains(pair.Key))
+                        stale.Add(pair.Key);
+                }
+
+                for (int i = 0; i < stale.Count; i++)
+                {
+                    values.Remove(stale[i]);
+                    changed = true;
+                }
+
+                return changed;
+            }
+            finally
             {
-                values.Remove(stale[i]);
-                changed = true;
+                TypePool.root.Return(keep);
+                TypePool.root.Return(stale);
             }
-
-            return changed;
         }
 
         static bool SameMap(Dictionary<int, float> seen, Framework.DictionarySerializable<int, float> values)
@@ -320,7 +364,7 @@ namespace Framework.Editor
 
         static Dictionary<int, float> Copy(Framework.DictionarySerializable<int, float> values)
         {
-            var copy = new Dictionary<int, float>();
+            var copy = TypePool.root.GetDic<int, float>();
             if (values == null)
                 return copy;
             foreach (KeyValuePair<int, float> pair in values)

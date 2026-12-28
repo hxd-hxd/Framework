@@ -433,11 +433,21 @@ namespace Framework.Editor
         {
             int[] rows;
             int[] columns;
-            CopySelected(context, out rows, out columns);
             TableEditSession session = context != null ? context.Session : null;
+            // 延迟提交会把数组捕获进 delayCall，这条路径继续用普通数组，避免提前还池。
+            bool pooled = session == null;
+            CopySelected(context, pooled, out rows, out columns);
             if (session == null)
             {
-                CreateAndApply(index, rows, columns, context);
+                try
+                {
+                    CreateAndApply(index, rows, columns, context);
+                }
+                finally
+                {
+                    ReturnSelected(rows, columns);
+                }
+
                 return;
             }
 
@@ -448,17 +458,24 @@ namespace Framework.Editor
         {
             int[] rows;
             int[] columns;
-            CopySelected(context, out rows, out columns);
-            ITableModel model = context.Model;
-            ITableDetailPropertySource source = Properties;
-            if (model == null || source == null || rows == null)
-                return;
-
-            int count = rows.Length < columns.Length ? rows.Length : columns.Length;
-            for (int i = 0; i < count; i++)
+            CopySelected(context, true, out rows, out columns);
+            try
             {
-                if (model.HasCell(rows[i], columns[i]))
-                    source.Apply(index, rows[i], columns[i], context);
+                ITableModel model = context.Model;
+                ITableDetailPropertySource source = Properties;
+                if (model == null || source == null || rows == null)
+                    return;
+
+                int count = rows.Length < columns.Length ? rows.Length : columns.Length;
+                for (int i = 0; i < count; i++)
+                {
+                    if (model.HasCell(rows[i], columns[i]))
+                        source.Apply(index, rows[i], columns[i], context);
+                }
+            }
+            finally
+            {
+                ReturnSelected(rows, columns);
             }
         }
 
@@ -495,40 +512,64 @@ namespace Framework.Editor
             if (selection.HasUnboundedMarks)
                 return false;
 
-            List<int> selectedRows = new List<int>();
-            List<int> selectedColumns = new List<int>();
-            selection.CollectFiniteSelected(selectedRows, selectedColumns);
-            for (int i = 0; i < selectedRows.Count; i++)
+            List<int> selectedRows = TypePool.root.GetList<int>();
+            List<int> selectedColumns = TypePool.root.GetList<int>();
+            try
             {
-                if (!model.HasCell(selectedRows[i], selectedColumns[i]))
-                    return true;
-            }
+                selection.CollectFiniteSelected(selectedRows, selectedColumns);
+                for (int i = 0; i < selectedRows.Count; i++)
+                {
+                    if (!model.HasCell(selectedRows[i], selectedColumns[i]))
+                        return true;
+                }
 
-            return false;
+                return false;
+            }
+            finally
+            {
+                TypePool.root.Return(selectedRows);
+                TypePool.root.Return(selectedColumns);
+            }
         }
 
-        void CopySelected(TableContext context, out int[] rows, out int[] columns)
+        void CopySelected(TableContext context, bool pooled, out int[] rows, out int[] columns)
         {
             TableSelection selection = context != null ? context.Selection : null;
             ITableModel model = context != null ? context.Model : null;
-            List<int> selectedRows = new List<int>();
-            List<int> selectedColumns = new List<int>();
-            if (selection == null)
+            List<int> selectedRows = TypePool.root.GetList<int>();
+            List<int> selectedColumns = TypePool.root.GetList<int>();
+            try
             {
-                rows = new int[0];
-                columns = new int[0];
-                return;
-            }
+                if (selection != null)
+                {
+                    if (selection.HasUnboundedMarks)
+                        selection.CollectExistingSelected(model, selectedRows, selectedColumns, TableSelection.BulkEditLimit);
+                    else
+                        selection.CollectFiniteSelected(selectedRows, selectedColumns);
+                }
 
-            if (selection.HasUnboundedMarks)
+                if (pooled)
+                {
+                    rows = TypePool.root.ToArray(selectedRows);
+                    columns = TypePool.root.ToArray(selectedColumns);
+                }
+                else
+                {
+                    rows = selectedRows.ToArray();
+                    columns = selectedColumns.ToArray();
+                }
+            }
+            finally
             {
-                selection.CollectExistingSelected(model, selectedRows, selectedColumns, TableSelection.BulkEditLimit);
+                TypePool.root.Return(selectedRows);
+                TypePool.root.Return(selectedColumns);
             }
-            else
-                selection.CollectFiniteSelected(selectedRows, selectedColumns);
+        }
 
-            rows = selectedRows.ToArray();
-            columns = selectedColumns.ToArray();
+        static void ReturnSelected(int[] rows, int[] columns)
+        {
+            TypePool.root.Return(rows);
+            TypePool.root.Return(columns);
         }
 
         static GUIStyle CollapsedStyle()

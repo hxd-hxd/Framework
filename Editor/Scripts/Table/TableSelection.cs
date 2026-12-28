@@ -1815,8 +1815,8 @@ namespace Framework.Editor
             CopyInts(_selectedRows, snapshot.Rows);
             CopyInts(_selectedColumns, snapshot.Columns);
             CopyCells(_allBlacklist, snapshot.AllBlacklist);
-            CopyBlacklists(_rowBlacklists, snapshot.RowBlacklists);
-            CopyBlacklists(_columnBlacklists, snapshot.ColumnBlacklists);
+            CopyBlacklists(_rowBlacklists, snapshot.RowBlacklists, true);
+            CopyBlacklists(_columnBlacklists, snapshot.ColumnBlacklists, true);
         }
 
         void RestoreSnapshot(SelectionSnapshot snapshot)
@@ -1826,8 +1826,8 @@ namespace Framework.Editor
             CopyInts(snapshot.Rows, _selectedRows);
             CopyInts(snapshot.Columns, _selectedColumns);
             CopyCells(snapshot.AllBlacklist, _allBlacklist);
-            CopyBlacklists(snapshot.RowBlacklists, _rowBlacklists);
-            CopyBlacklists(snapshot.ColumnBlacklists, _columnBlacklists);
+            CopyBlacklists(snapshot.RowBlacklists, _rowBlacklists, false);
+            CopyBlacklists(snapshot.ColumnBlacklists, _columnBlacklists, false);
         }
 
         static void IncludeBound(
@@ -1929,21 +1929,29 @@ namespace Framework.Editor
         static bool ClampIndexSet(HashSet<int> set, int count)
         {
             List<int> remove = null;
-            foreach (int value in set)
+            try
             {
-                if (value >= 0 && value < count)
-                    continue;
+                foreach (int value in set)
+                {
+                    if (value >= 0 && value < count)
+                        continue;
+                    if (remove == null)
+                        remove = TypePool.root.GetList<int>();
+                    remove.Add(value);
+                }
+
                 if (remove == null)
-                    remove = new List<int>();
-                remove.Add(value);
+                    return false;
+
+                for (int i = 0; i < remove.Count; i++)
+                    set.Remove(remove[i]);
+                return true;
             }
-
-            if (remove == null)
-                return false;
-
-            for (int i = 0; i < remove.Count; i++)
-                set.Remove(remove[i]);
-            return true;
+            finally
+            {
+                if (remove != null)
+                    TypePool.root.Return(remove);
+            }
         }
 
         bool ClampCellSet(HashSet<long> set, int rowCount, int columnCount)
@@ -2037,7 +2045,7 @@ namespace Framework.Editor
                 return;
 
             Dictionary<int, HashSet<long>> next = _working.RowBlacklists;
-            CopyBlacklists(map, next);
+            CopyBlacklists(map, next, true);
             map.Clear();
             foreach (KeyValuePair<int, HashSet<long>> pair in next)
             {
@@ -2054,7 +2062,12 @@ namespace Framework.Editor
                         existing.Add(cell);
                 }
                 else
-                    map[key] = pair.Value;
+                {
+                    HashSet<long> owned = new HashSet<long>();
+                    foreach (long cell in pair.Value)
+                        owned.Add(cell);
+                    map[key] = owned;
+                }
             }
         }
 
@@ -2111,12 +2124,16 @@ namespace Framework.Editor
                 destination.Add(value);
         }
 
-        static void CopyBlacklists(Dictionary<int, HashSet<long>> source, Dictionary<int, HashSet<long>> destination)
+        static void CopyBlacklists(Dictionary<int, HashSet<long>> source, Dictionary<int, HashSet<long>> destination, bool pooledDestination)
         {
-            destination.Clear();
+            if (pooledDestination)
+                ReturnBlacklists(destination);
+            else
+                destination.Clear();
+
             foreach (KeyValuePair<int, HashSet<long>> pair in source)
             {
-                HashSet<long> copy = new HashSet<long>();
+                HashSet<long> copy = pooledDestination ? TypePool.root.GetHashSet<long>() : new HashSet<long>();
                 if (pair.Value != null)
                 {
                     foreach (long key in pair.Value)
@@ -2125,6 +2142,17 @@ namespace Framework.Editor
 
                 destination[pair.Key] = copy;
             }
+        }
+
+        static void ReturnBlacklists(Dictionary<int, HashSet<long>> map)
+        {
+            foreach (KeyValuePair<int, HashSet<long>> pair in map)
+            {
+                if (pair.Value != null)
+                    TypePool.root.Return(pair.Value);
+            }
+
+            map.Clear();
         }
 
         void Notify()

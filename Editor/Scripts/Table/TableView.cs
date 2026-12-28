@@ -272,12 +272,14 @@ namespace Framework.Editor
             else
                 Metrics.ClearDeclaredRowHeight();
             Metrics.SetForceDefaultRowHeight(Cell.ForceDefaultRowHeight);
-            _viewRowCount = HoldFill(_viewRowCount, CommittedLineCount(Model.RowCount, _viewportHeight, Metrics.UniformRowHeight, _rowExtent));
-            _viewColumnCount = HoldFill(_viewColumnCount, CommittedLineCount(Model.ColumnCount, _viewportWidth, Metrics.DefaultViewColumnWidth, _columnExtent));
+            int dataRowCount = Model.RowCount;
+            int dataColumnCount = Model.ColumnCount;
+            _viewRowCount = HoldFill(_viewRowCount, CommittedLineCount(dataRowCount, _viewportHeight, Metrics.UniformRowHeight, _rowExtent));
+            _viewColumnCount = HoldFill(_viewColumnCount, CommittedLineCount(dataColumnCount, _viewportWidth, Metrics.DefaultViewColumnWidth, _columnExtent));
             Selection.Clamp(_viewRowCount, _viewColumnCount);
             Selection.SetViewSize(_viewRowCount, _viewColumnCount);
-            Metrics.EnsureColumns(Model.ColumnCount);
-            Metrics.EnsureRows(Model.RowCount);
+            Metrics.EnsureColumns(dataColumnCount);
+            Metrics.EnsureRows(dataRowCount);
             RebuildColumnLayout();
             RefreshHoleOnlyRows();
             if (RowHeader != null)
@@ -549,7 +551,10 @@ namespace Framework.Editor
 
             SerializedObject serializedObject = Session.SerializedObject;
             if (serializedObject != null && serializedObject.targetObject != null)
+            {
                 serializedObject.ApplyModifiedProperties();
+                TableSerializedLookupCache.Invalidate();
+            }
 
             string undoName = drop.Copy ? "复制格子" : "移动格子";
             Session.Defer(undoName, () =>
@@ -588,34 +593,10 @@ namespace Framework.Editor
             if (rows <= 0 || columns <= 0)
                 return;
 
-            object[] snapshots = new object[rows * columns];
-            bool[] hadCell = new bool[rows * columns];
-            for (int r = 0; r < rows; r++)
-            {
-                for (int c = 0; c < columns; c++)
-                {
-                    int srcRow = drop.SrcRowMin + r;
-                    int srcColumn = drop.SrcColumnMin + c;
-                    int index = r * columns + c;
-                    hadCell[index] = Model.HasCell(srcRow, srcColumn);
-                    if (hadCell[index] && Transfer.CanTransfer(srcRow, srcColumn))
-                        snapshots[index] = Transfer.Capture(srcRow, srcColumn);
-                }
-            }
-
-            for (int r = 0; r < rows; r++)
-            {
-                for (int c = 0; c < columns; c++)
-                {
-                    int destRow = drop.DestRowMin + r;
-                    int destColumn = drop.DestColumnMin + c;
-                    int index = r * columns + c;
-                    if (hadCell[index] && !Model.HasCell(destRow, destColumn) && Model.CanCreateCell)
-                        Model.CreateCell(destRow, destColumn);
-                }
-            }
-
-            if (!drop.Copy)
+            int span = rows * columns;
+            object[] snapshots = TypePool.root.GetArray<object>(span);
+            bool[] hadCell = TypePool.root.GetArray<bool>(span);
+            try
             {
                 for (int r = 0; r < rows; r++)
                 {
@@ -623,49 +604,82 @@ namespace Framework.Editor
                     {
                         int srcRow = drop.SrcRowMin + r;
                         int srcColumn = drop.SrcColumnMin + c;
-                        if (srcRow >= drop.DestRowMin && srcRow <= drop.DestRowMax &&
-                            srcColumn >= drop.DestColumnMin && srcColumn <= drop.DestColumnMax)
-                            continue;
-                        ClearDroppedSource(srcRow, srcColumn);
+                        int index = r * columns + c;
+                        hadCell[index] = Model.HasCell(srcRow, srcColumn);
+                        if (hadCell[index] && Transfer.CanTransfer(srcRow, srcColumn))
+                            snapshots[index] = Transfer.Capture(srcRow, srcColumn);
                     }
                 }
-            }
 
-            for (int r = 0; r < rows; r++)
-            {
-                for (int c = 0; c < columns; c++)
+                for (int r = 0; r < rows; r++)
                 {
-                    int destRow = drop.DestRowMin + r;
-                    int destColumn = drop.DestColumnMin + c;
-                    int index = r * columns + c;
-                    if (!hadCell[index])
-                        ClearDroppedSource(destRow, destColumn);
+                    for (int c = 0; c < columns; c++)
+                    {
+                        int destRow = drop.DestRowMin + r;
+                        int destColumn = drop.DestColumnMin + c;
+                        int index = r * columns + c;
+                        if (hadCell[index] && !Model.HasCell(destRow, destColumn) && Model.CanCreateCell)
+                            Model.CreateCell(destRow, destColumn);
+                    }
                 }
-            }
 
-            if (Session != null && Session.SerializedObject != null)
-                Session.SerializedObject.Update();
-
-            for (int r = 0; r < rows; r++)
-            {
-                for (int c = 0; c < columns; c++)
+                if (!drop.Copy)
                 {
-                    int destRow = drop.DestRowMin + r;
-                    int destColumn = drop.DestColumnMin + c;
-                    int index = r * columns + c;
-                    if (hadCell[index] && snapshots[index] != null && Model.HasCell(destRow, destColumn))
-                        Transfer.Apply(destRow, destColumn, snapshots[index]);
+                    for (int r = 0; r < rows; r++)
+                    {
+                        for (int c = 0; c < columns; c++)
+                        {
+                            int srcRow = drop.SrcRowMin + r;
+                            int srcColumn = drop.SrcColumnMin + c;
+                            if (srcRow >= drop.DestRowMin && srcRow <= drop.DestRowMax &&
+                                srcColumn >= drop.DestColumnMin && srcColumn <= drop.DestColumnMax)
+                                continue;
+                            ClearDroppedSource(srcRow, srcColumn);
+                        }
+                    }
                 }
-            }
 
-            Selection.SelectRange(
-                drop.DestRowMin,
-                drop.DestColumnMin,
-                drop.DestRowMax,
-                drop.DestColumnMax,
-                drop.FocusRow,
-                drop.FocusColumn);
-            NotifyContentChanged();
+                for (int r = 0; r < rows; r++)
+                {
+                    for (int c = 0; c < columns; c++)
+                    {
+                        int destRow = drop.DestRowMin + r;
+                        int destColumn = drop.DestColumnMin + c;
+                        int index = r * columns + c;
+                        if (!hadCell[index])
+                            ClearDroppedSource(destRow, destColumn);
+                    }
+                }
+
+                if (Session != null && Session.SerializedObject != null)
+                    Session.SerializedObject.Update();
+
+                for (int r = 0; r < rows; r++)
+                {
+                    for (int c = 0; c < columns; c++)
+                    {
+                        int destRow = drop.DestRowMin + r;
+                        int destColumn = drop.DestColumnMin + c;
+                        int index = r * columns + c;
+                        if (hadCell[index] && snapshots[index] != null && Model.HasCell(destRow, destColumn))
+                            Transfer.Apply(destRow, destColumn, snapshots[index]);
+                    }
+                }
+
+                Selection.SelectRange(
+                    drop.DestRowMin,
+                    drop.DestColumnMin,
+                    drop.DestRowMax,
+                    drop.DestColumnMax,
+                    drop.FocusRow,
+                    drop.FocusColumn);
+                NotifyContentChanged();
+            }
+            finally
+            {
+                TypePool.root.Return(snapshots);
+                TypePool.root.Return(hadCell);
+            }
         }
 
         void ClearDroppedSource(int row, int column)

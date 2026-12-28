@@ -2,12 +2,13 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using Framework.Extend;
+using UnityEngine;
 
 namespace Framework.Table
 {
     // 作为稠密表格实现方案
     /// <summary>按列表存储的表格资产基类</summary>
-    public abstract partial class TableListAssetBase<T> : TableAssetBase<T>
+    public abstract partial class TableListAssetBase<T> : TableAssetBase<T>, ISerializationCallbackReceiver
     {
         /// <summary>数据</summary>
         public abstract List<TableRowList<T>> datas { get; set; }
@@ -15,18 +16,40 @@ namespace Framework.Table
         /// <summary>为 true 时，写格子会把已有各行都补到目标列。当前默认只补当前行。</summary>
         protected virtual bool PadAllRows => false;
 
+        [System.NonSerialized] bool _extentsValid;
+        [System.NonSerialized] object _extentDatas;
+        [System.NonSerialized] int _minRow;
+        [System.NonSerialized] int _maxRow;
+        [System.NonSerialized] int _minColumn;
+        [System.NonSerialized] int _maxColumn;
+        [System.NonSerialized] int _columnCount;
+
         public override int rowCount { get => datas == null ? 0 : datas.Count; }
 
-        public override int minRow => ScanRowExtent(true);
+        public override int minRow
+        {
+            get
+            {
+                EnsureExtents();
+                return _minRow;
+            }
+        }
 
-        public override int maxRow => ScanRowExtent(false);
+        public override int maxRow
+        {
+            get
+            {
+                EnsureExtents();
+                return _maxRow;
+            }
+        }
 
         public override int minColumn
         {
             get
             {
-                ScanColumns(out int min, out _);
-                return min;
+                EnsureExtents();
+                return _minColumn;
             }
         }
 
@@ -34,8 +57,8 @@ namespace Framework.Table
         {
             get
             {
-                ScanColumns(out _, out int max);
-                return max;
+                EnsureExtents();
+                return _maxColumn;
             }
         }
 
@@ -62,17 +85,8 @@ namespace Framework.Table
         {
             get
             {
-                if (datas == null) return 0;
-                int max = 0;
-                // 方案一：找出最长的一列
-                foreach (var row in datas)
-                {
-                    if (row != null && max < row.Count) max = row.Count;
-                }
-
-                // 方案二：待实现，每次改动列时计算并缓存，频繁调用此属性时方案二更好
-
-                return max;
+                EnsureExtents();
+                return _columnCount;
             }
         }
 
@@ -147,6 +161,7 @@ namespace Framework.Table
             row -= 1;
             if (row < 0 || row >= datas.Count) return false;
             datas.RemoveAt(row);
+            InvalidateExtents();
             return true;
         }
 
@@ -157,7 +172,7 @@ namespace Framework.Table
 
         public override bool HasCellData(int row, int column)
         {
-            if (datas == null) return default;
+            if (datas == null || datas.Count == 0) return default;
             row -= 1;
             column -= 1;
             if (row < 0 || column < 0) return default;
@@ -174,7 +189,7 @@ namespace Framework.Table
 
         public override bool HasCell(int row, int column)
         {
-            if (datas == null) return default;
+            if (datas == null || datas.Count == 0) return default;
             row -= 1;
             column -= 1;
             if (row < 0 || column < 0) return default;
@@ -186,6 +201,15 @@ namespace Framework.Table
                 }
             }
             return default;
+        }
+
+        public void OnBeforeSerialize()
+        {
+        }
+
+        public void OnAfterDeserialize()
+        {
+            InvalidateExtents();
         }
 
         /// <summary>设置单元格数据
@@ -255,6 +279,7 @@ namespace Framework.Table
                         rowData.RemoveAt(column);
                     else
                         CleanupCellData(rowData.value, column);
+                    InvalidateExtents();
                     return true;
                 }
             }
@@ -279,6 +304,8 @@ namespace Framework.Table
 
                 r = true;
             }
+            if (r)
+                InvalidateExtents();
             return r;
         }
 
@@ -292,6 +319,7 @@ namespace Framework.Table
             row -= 1;
             column -= 1;
             if (row < 0 || column < 0) return;
+            InvalidateExtents();
 
             if (datas.TryIndex(row, out var rowData))
             {
@@ -347,31 +375,36 @@ namespace Framework.Table
             }
         }
 
-        int ScanRowExtent(bool minimum)
+        void InvalidateExtents()
         {
-            if (datas == null || datas.Count == 0)
-                return 0;
-            bool any = false;
-            int extent = 0;
-            for (int i = 0; i < datas.Count; i++)
+            _extentsValid = false;
+        }
+
+        void EnsureExtents()
+        {
+            var current = datas;
+            if (_extentsValid && ReferenceEquals(_extentDatas, current))
+                return;
+
+            _extentDatas = current;
+            _minRow = 0;
+            _maxRow = 0;
+            _minColumn = 0;
+            _maxColumn = 0;
+            _columnCount = 0;
+            _extentsValid = true;
+            if (current == null || current.Count == 0)
+                return;
+
+            _minRow = 1;
+            _maxRow = current.Count;
+            ScanColumns(out _minColumn, out _maxColumn);
+            for (int i = 0; i < current.Count; i++)
             {
-                int key = i + 1;
-                if (!any)
-                {
-                    extent = key;
-                    any = true;
-                    continue;
-                }
-                if (minimum)
-                {
-                    if (key < extent) extent = key;
-                }
-                else if (key > extent)
-                {
-                    extent = key;
-                }
+                var row = current[i];
+                if (row != null && _columnCount < row.Count)
+                    _columnCount = row.Count;
             }
-            return any ? extent : 0;
         }
 
         void ScanColumns(out int min, out int max)

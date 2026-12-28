@@ -31,10 +31,12 @@ namespace Framework.Table
         public void Clear() 
             => value.Clear();
 
-        public IEnumerator<KeyValuePair<TKey, TValue>> GetEnumerator() 
+        //public Dictionary<TKey, TValue>.Enumerator GetEnumerator() => value.GetEnumerator();
+
+        IEnumerator<KeyValuePair<TKey, TValue>> IEnumerable<KeyValuePair<TKey, TValue>>.GetEnumerator() 
             => value.GetEnumerator();
 
         IEnumerator IEnumerable.GetEnumerator()
-            => GetEnumerator();
+            => value.GetEnumerator();
     }
 }

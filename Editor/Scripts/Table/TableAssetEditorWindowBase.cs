@@ -18,6 +18,7 @@ namespace Framework.Editor
         [SerializeField] bool _openedAsTab;
 
         SerializedObject _serializedObject;
+        readonly TableSerializedUpdateGate _serializedUpdate = new TableSerializedUpdateGate();
 
         /// <summary>本窗口绑定的资产。空窗口为 null。</summary>
         protected UnityEngine.Object WindowAsset => _asset;
@@ -184,7 +185,10 @@ namespace Framework.Editor
         /// <summary>把本帧改过的字段写回资产。返回是否有改动。</summary>
         protected bool ApplyWindowProperties()
         {
-            return _serializedObject != null && _serializedObject.ApplyModifiedProperties();
+            bool changed = _serializedObject != null && _serializedObject.ApplyModifiedProperties();
+            _serializedUpdate.NoteApplied(changed);
+            TableSerializedLookupCache.Invalidate();
+            return changed;
         }
 
         protected virtual void OnEnable()
@@ -217,16 +221,20 @@ namespace Framework.Editor
             if (_asset == null || !CanBindAsset(_asset))
             {
                 _serializedObject = null;
+                _serializedUpdate.Invalidate();
                 EditorGUILayout.HelpBox(EmptyHelpText, MessageType.Info);
                 return;
             }
 
             if (_serializedObject == null || _serializedObject.targetObject != _asset)
+            {
                 _serializedObject = new SerializedObject(_asset);
+                _serializedUpdate.Invalidate();
+            }
 
             UnityEngine.EventType eventType = UnityEngine.Event.current.type;
             if (eventType != UnityEngine.EventType.MouseMove && eventType != UnityEngine.EventType.ScrollWheel)
-                _serializedObject.Update();
+                _serializedUpdate.UpdateIfNeeded(_serializedObject);
 
             DrawAssetContent();
         }
@@ -236,6 +244,7 @@ namespace Framework.Editor
             if (_asset != null && !CanBindAsset(_asset))
                 _asset = null;
             _serializedObject = _asset != null ? new SerializedObject(_asset) : null;
+            _serializedUpdate.Invalidate();
             OnAssetBound();
         }
 
@@ -253,6 +262,7 @@ namespace Framework.Editor
 
             _asset = next;
             _serializedObject = next != null ? new SerializedObject(next) : null;
+            _serializedUpdate.Invalidate();
             OnAssetBound();
             UpdateTitle();
             Repaint();
@@ -266,8 +276,13 @@ namespace Framework.Editor
 
         void HandleUndoRedo()
         {
+            TableSerializedLookupCache.NotifyAssetWritten();
+            _serializedUpdate.Invalidate();
             if (_serializedObject != null)
+            {
                 _serializedObject.Update();
+                TableSerializedLookupCache.Invalidate();
+            }
             OnUndoRedoAsset();
             Repaint();
         }

@@ -88,85 +88,106 @@ namespace Framework.Editor
             bool hasCell = selection != null && selection.CountExistingSelected(model, 1) > 0;
 
             Entry[] entries = Build(model, hasRow, hasColumn, hasCell);
-            TableView view = context.View;
-            string rowTitle = view != null ? view.RowAxisTitle : "行";
-            string columnTitle = view != null ? view.ColumnAxisTitle : "列";
-            DrawWrapping(
-                context,
-                entries,
-                new GUIContent(rowCount + " " + rowTitle + " × " + columnCount + " " + columnTitle));
-            DrawDisplayToggles(context);
+            try
+            {
+                TableView view = context.View;
+                string rowTitle = view != null ? view.RowAxisTitle : "行";
+                string columnTitle = view != null ? view.ColumnAxisTitle : "列";
+                DrawWrapping(
+                    context,
+                    entries,
+                    new GUIContent(rowCount + " " + rowTitle + " × " + columnCount + " " + columnTitle));
+                DrawDisplayToggles(context);
+            }
+            finally
+            {
+                TypePool.root.Return(entries);
+            }
         }
 
         void DrawDisplayToggles(TableContext context)
         {
             DisplayToggleEntry[] toggles = BuildDisplayToggles(context);
             if (toggles.Length == 0)
+            {
+                TypePool.root.Return(toggles);
                 return;
+            }
 
-            GUIStyle buttonStyle = EditorStyles.miniButton;
-            float gap = buttonStyle.margin.horizontal;
-            if (gap < 2f)
-                gap = 4f;
-            float rowGap = buttonStyle.margin.vertical;
-            if (rowGap < 2f)
-                rowGap = 2f;
-            float height = EditorGUIUtility.singleLineHeight;
-
-            int count = toggles.Length;
-            float[] widths = new float[count];
-            for (int i = 0; i < count; i++)
-                widths[i] = ToggleWidth(toggles[i].Content);
-
-            float width = _width > 1f ? _width : Mathf.Max(1f, context.ViewWidth);
-            int[] lineOf = new int[count];
-            int line = 0;
-            float used = 0f;
-            for (int i = 0; i < count; i++)
+            float[] widths = null;
+            int[] lineOf = null;
+            try
             {
-                if (used > 0f && used + gap + widths[i] > width)
+                GUIStyle buttonStyle = EditorStyles.miniButton;
+                float gap = buttonStyle.margin.horizontal;
+                if (gap < 2f)
+                    gap = 4f;
+                float rowGap = buttonStyle.margin.vertical;
+                if (rowGap < 2f)
+                    rowGap = 2f;
+                float height = EditorGUIUtility.singleLineHeight;
+
+                int count = toggles.Length;
+                widths = TypePool.root.GetArray<float>(count);
+                for (int i = 0; i < count; i++)
+                    widths[i] = ToggleWidth(toggles[i].Content);
+
+                float width = _width > 1f ? _width : Mathf.Max(1f, context.ViewWidth);
+                lineOf = TypePool.root.GetArray<int>(count);
+                int line = 0;
+                float used = 0f;
+                for (int i = 0; i < count; i++)
                 {
-                    line++;
-                    used = 0f;
+                    if (used > 0f && used + gap + widths[i] > width)
+                    {
+                        line++;
+                        used = 0f;
+                    }
+
+                    lineOf[i] = line;
+                    used += (used > 0f ? gap : 0f) + widths[i];
                 }
 
-                lineOf[i] = line;
-                used += (used > 0f ? gap : 0f) + widths[i];
-            }
-
-            int lineCount = line + 1;
-            float totalHeight = lineCount * height + (lineCount - 1) * rowGap;
-            Rect area = GUILayoutUtility.GetRect(0f, totalHeight, GUILayout.ExpandWidth(true));
-            if (UnityEngine.Event.current.type == UnityEngine.EventType.Repaint && area.width > 1f && Mathf.Abs(area.width - _width) > 1f)
-            {
-                _width = area.width;
-                if (context.Repaint != null)
-                    context.Repaint();
-            }
-
-            for (int i = 0; i < count; i++)
-            {
-                float x = area.x;
-                for (int previous = 0; previous < i; previous++)
+                int lineCount = line + 1;
+                float totalHeight = lineCount * height + (lineCount - 1) * rowGap;
+                Rect area = GUILayoutUtility.GetRect(0f, totalHeight, GUILayout.ExpandWidth(true));
+                if (UnityEngine.Event.current.type == UnityEngine.EventType.Repaint && area.width > 1f && Mathf.Abs(area.width - _width) > 1f)
                 {
-                    if (lineOf[previous] != lineOf[i])
+                    _width = area.width;
+                    if (context.Repaint != null)
+                        context.Repaint();
+                }
+
+                for (int i = 0; i < count; i++)
+                {
+                    float x = area.x;
+                    for (int previous = 0; previous < i; previous++)
+                    {
+                        if (lineOf[previous] != lineOf[i])
+                            continue;
+                        x += widths[previous] + gap;
+                    }
+
+                    float drawWidth = widths[i];
+                    if (x + drawWidth > area.xMax)
+                        drawWidth = Mathf.Max(1f, area.xMax - x);
+
+                    Rect rect = new Rect(x, area.y + lineOf[i] * (height + rowGap), drawWidth, height);
+                    bool shown = toggles[i].Value;
+                    bool next = GUI.Toggle(rect, shown, toggles[i].Content);
+                    if (next == shown)
                         continue;
-                    x += widths[previous] + gap;
+
+                    ApplyDisplayToggle(context, toggles[i].Kind, next);
+                    if (context.Repaint != null)
+                        context.Repaint();
                 }
-
-                float drawWidth = widths[i];
-                if (x + drawWidth > area.xMax)
-                    drawWidth = Mathf.Max(1f, area.xMax - x);
-
-                Rect rect = new Rect(x, area.y + lineOf[i] * (height + rowGap), drawWidth, height);
-                bool shown = toggles[i].Value;
-                bool next = GUI.Toggle(rect, shown, toggles[i].Content);
-                if (next == shown)
-                    continue;
-
-                ApplyDisplayToggle(context, toggles[i].Kind, next);
-                if (context.Repaint != null)
-                    context.Repaint();
+            }
+            finally
+            {
+                TypePool.root.Return(toggles);
+                TypePool.root.Return(widths);
+                TypePool.root.Return(lineOf);
             }
         }
 
@@ -180,7 +201,7 @@ namespace Framework.Editor
             if (view != null)
                 count += 3;
 
-            DisplayToggleEntry[] entries = new DisplayToggleEntry[count];
+            DisplayToggleEntry[] entries = TypePool.root.GetArray<DisplayToggleEntry>(count);
             int index = 0;
             if (cell != null)
             {
@@ -257,7 +278,7 @@ namespace Framework.Editor
             if (model.CanClearCell)
                 count++;
 
-            Entry[] entries = new Entry[count];
+            Entry[] entries = TypePool.root.GetArray<Entry>(count);
             int index = 0;
             if (model.CanInsertRow)
                 entries[index++] = new Entry { Content = AddRowContent, Enabled = true, Command = Command.AddRow };
@@ -287,83 +308,91 @@ namespace Framework.Editor
             float height = buttonStyle.fixedHeight > 1f ? buttonStyle.fixedHeight : EditorGUIUtility.singleLineHeight;
 
             int count = entries.Length;
-            float[] widths = new float[count];
-            for (int i = 0; i < count; i++)
-                widths[i] = buttonStyle.CalcSize(entries[i].Content).x;
-
-            float labelWidth = labelStyle.CalcSize(sizeLabel).x;
-            float sizeWidth = SizeBlockWidth(labelStyle, gap);
-            float width = _width > 1f ? _width : Mathf.Max(1f, context.ViewWidth);
-            int[] lineOf = new int[count];
-            int line = 0;
-            float used = 0f;
-            for (int i = 0; i < count; i++)
+            float[] widths = TypePool.root.GetArray<float>(count);
+            int[] lineOf = TypePool.root.GetArray<int>(count);
+            try
             {
-                if (used > 0f && used + gap + widths[i] > width)
+                for (int i = 0; i < count; i++)
+                    widths[i] = buttonStyle.CalcSize(entries[i].Content).x;
+
+                float labelWidth = labelStyle.CalcSize(sizeLabel).x;
+                float sizeWidth = SizeBlockWidth(labelStyle, gap);
+                float width = _width > 1f ? _width : Mathf.Max(1f, context.ViewWidth);
+                int line = 0;
+                float used = 0f;
+                for (int i = 0; i < count; i++)
                 {
-                    line++;
-                    used = 0f;
+                    if (used > 0f && used + gap + widths[i] > width)
+                    {
+                        line++;
+                        used = 0f;
+                    }
+
+                    lineOf[i] = line;
+                    used += (used > 0f ? gap : 0f) + widths[i];
                 }
 
-                lineOf[i] = line;
-                used += (used > 0f ? gap : 0f) + widths[i];
-            }
-
-            int sizeLine = line;
-            float buttonUsedOnSizeLine = count > 0 ? used : 0f;
-            if (buttonUsedOnSizeLine > 0f && buttonUsedOnSizeLine + gap + sizeWidth > width)
-            {
-                sizeLine = line + 1;
-                buttonUsedOnSizeLine = 0f;
-            }
-
-            float sizeLineUsed = buttonUsedOnSizeLine;
-            if (sizeWidth > 0f)
-                sizeLineUsed += (buttonUsedOnSizeLine > 0f ? gap : 0f) + sizeWidth;
-
-            int labelLine = sizeLine;
-            if (!LineHasRoom(lineOf, widths, gap, width, labelWidth, labelLine, sizeLine, sizeLineUsed))
-                labelLine = LineHasRoom(lineOf, widths, gap, width, labelWidth, 0, sizeLine, sizeLineUsed) ? 0 : sizeLine + 1;
-
-            int lineCount = Mathf.Max(sizeLine, labelLine) + 1;
-            float totalHeight = lineCount * height + (lineCount - 1) * rowGap;
-            Rect area = GUILayoutUtility.GetRect(0f, totalHeight, GUILayout.ExpandWidth(true));
-            if (UnityEngine.Event.current.type == UnityEngine.EventType.Repaint && area.width > 1f && Mathf.Abs(area.width - _width) > 1f)
-            {
-                _width = area.width;
-                if (context.Repaint != null)
-                    context.Repaint();
-            }
-
-            for (int i = 0; i < count; i++)
-            {
-                float x = area.x;
-                for (int previous = 0; previous < i; previous++)
+                int sizeLine = line;
+                float buttonUsedOnSizeLine = count > 0 ? used : 0f;
+                if (buttonUsedOnSizeLine > 0f && buttonUsedOnSizeLine + gap + sizeWidth > width)
                 {
-                    if (lineOf[previous] != lineOf[i])
-                        continue;
-                    x += widths[previous] + gap;
+                    sizeLine = line + 1;
+                    buttonUsedOnSizeLine = 0f;
                 }
 
-                Rect rect = new Rect(x, area.y + lineOf[i] * (height + rowGap), widths[i], height);
-                using (new EditorGUI.DisabledScope(!entries[i].Enabled))
+                float sizeLineUsed = buttonUsedOnSizeLine;
+                if (sizeWidth > 0f)
+                    sizeLineUsed += (buttonUsedOnSizeLine > 0f ? gap : 0f) + sizeWidth;
+
+                int labelLine = sizeLine;
+                if (!LineHasRoom(lineOf, widths, gap, width, labelWidth, labelLine, sizeLine, sizeLineUsed))
+                    labelLine = LineHasRoom(lineOf, widths, gap, width, labelWidth, 0, sizeLine, sizeLineUsed) ? 0 : sizeLine + 1;
+
+                int lineCount = Mathf.Max(sizeLine, labelLine) + 1;
+                float totalHeight = lineCount * height + (lineCount - 1) * rowGap;
+                Rect area = GUILayoutUtility.GetRect(0f, totalHeight, GUILayout.ExpandWidth(true));
+                if (UnityEngine.Event.current.type == UnityEngine.EventType.Repaint && area.width > 1f && Mathf.Abs(area.width - _width) > 1f)
                 {
-                    if (GUI.Button(rect, entries[i].Content, buttonStyle))
-                        Run(context.View, entries[i].Command);
+                    _width = area.width;
+                    if (context.Repaint != null)
+                        context.Repaint();
                 }
+
+                for (int i = 0; i < count; i++)
+                {
+                    float x = area.x;
+                    for (int previous = 0; previous < i; previous++)
+                    {
+                        if (lineOf[previous] != lineOf[i])
+                            continue;
+                        x += widths[previous] + gap;
+                    }
+
+                    Rect rect = new Rect(x, area.y + lineOf[i] * (height + rowGap), widths[i], height);
+                    using (new EditorGUI.DisabledScope(!entries[i].Enabled))
+                    {
+                        if (GUI.Button(rect, entries[i].Content, buttonStyle))
+                            Run(context.View, entries[i].Command);
+                    }
+                }
+
+                float sizeX = area.x + buttonUsedOnSizeLine;
+                if (buttonUsedOnSizeLine > 0f)
+                    sizeX += gap;
+                Rect sizeRect = new Rect(sizeX, area.y + sizeLine * (height + rowGap), sizeWidth, height);
+                DrawSizeBlock(context, sizeRect, labelStyle, gap);
+
+                float labelX = area.xMax - labelWidth;
+                if (labelX < area.x)
+                    labelX = area.x;
+                Rect labelRect = new Rect(labelX, area.y + labelLine * (height + rowGap), labelWidth, height);
+                GUI.Label(labelRect, sizeLabel, labelStyle);
             }
-
-            float sizeX = area.x + buttonUsedOnSizeLine;
-            if (buttonUsedOnSizeLine > 0f)
-                sizeX += gap;
-            Rect sizeRect = new Rect(sizeX, area.y + sizeLine * (height + rowGap), sizeWidth, height);
-            DrawSizeBlock(context, sizeRect, labelStyle, gap);
-
-            float labelX = area.xMax - labelWidth;
-            if (labelX < area.x)
-                labelX = area.x;
-            Rect labelRect = new Rect(labelX, area.y + labelLine * (height + rowGap), labelWidth, height);
-            GUI.Label(labelRect, sizeLabel, labelStyle);
+            finally
+            {
+                TypePool.root.Return(widths);
+                TypePool.root.Return(lineOf);
+            }
         }
 
         static float SizeBlockWidth(GUIStyle labelStyle, float gap)

@@ -21,6 +21,14 @@ namespace Framework
         [NonSerialized]
         private bool _dictMutated;
 
+        /// <summary>字典内容或反序列化结果变化时递增。编辑器可用它判断设置字典是否还要重读。</summary>
+        [NonSerialized]
+        private int _version;
+
+        /// <summary>已经套用过的比较器类型名。名字没变时不要重建内部字典。</summary>
+        [NonSerialized]
+        private string _appliedComparerClassName;
+
         /// <summary>序列化用的一条键值。运行时查找仍走内部字典。</summary>
         [Serializable]
         public struct Entry
@@ -143,6 +151,9 @@ namespace Framework
         public IEqualityComparer<TKey> Comparer => _dict.Comparer;
         public int Count => _dict.Count;
 
+        /// <summary>内容版本。修改或真正重建内部字典后递增。</summary>
+        public int Version => _version;
+
         #endregion
 
         #region 方法
@@ -239,7 +250,7 @@ namespace Framework
         {
             if (_dict == null)
                 AcceptEntries();
-            if (_dict == null)
+            if (_dict == null || !_dictMutated)
                 return;
 
             SyncToList();
@@ -247,7 +258,11 @@ namespace Framework
         }
 
         /// <summary>标记字典已被代码修改，序列化前需要回写列表。</summary>
-        private void Touch() => _dictMutated = true;
+        private void Touch()
+        {
+            _dictMutated = true;
+            unchecked { _version++; }
+        }
 
         private static bool IsAbsentKey(TKey key)
         {
@@ -260,7 +275,10 @@ namespace Framework
         private void RememberComparer(IEqualityComparer<TKey> comparer)
         {
             if (comparer != null)
+            {
                 _comparerClassName = comparer.GetType().AssemblyQualifiedName;
+                _appliedComparerClassName = _comparerClassName;
+            }
         }
 
         private static Type ResolveType(string typeName)
@@ -283,6 +301,14 @@ namespace Framework
         private void SetComparer()
         {
             if (string.IsNullOrWhiteSpace(_comparerClassName))
+            {
+                if (_dict == null)
+                    _dict = new Dictionary<TKey, TValue>();
+                _appliedComparerClassName = null;
+                return;
+            }
+
+            if (_dict != null && _appliedComparerClassName == _comparerClassName)
                 return;
 
             try
@@ -291,6 +317,7 @@ namespace Framework
                 if (Activator.CreateInstance(comparerType) is IEqualityComparer<TKey> comparer)
                 {
                     _dict = new Dictionary<TKey, TValue>(comparer);
+                    _appliedComparerClassName = _comparerClassName;
                     return;
                 }
             }
@@ -372,6 +399,12 @@ namespace Framework
 
         void AcceptEntries()
         {
+            if (CanReuseDict())
+            {
+                _dictMutated = false;
+                return;
+            }
+
             try
             {
                 SetComparer();
@@ -379,8 +412,44 @@ namespace Framework
             finally
             {
                 SyncToDict();
+                unchecked { _version++; }
                 _dictMutated = false;
             }
+        }
+
+        /// <summary>列表和当前字典的键值一致时，保留内部字典，避免每帧反序列化都重建。</summary>
+        bool CanReuseDict()
+        {
+            if (_dict == null || !ComparerReady())
+                return false;
+
+            int entryCount = _entries != null ? _entries.Count : 0;
+            if (entryCount == 0)
+                return _dict.Count == 0;
+
+            int accepted = 0;
+            var comparer = EqualityComparer<TValue>.Default;
+            for (int i = 0; i < entryCount; i++)
+            {
+                var item = _entries[i];
+                var key = item.Key;
+                if (IsAbsentKey(key))
+                    continue;
+
+                TValue current;
+                if (!_dict.TryGetValue(key, out current) || !comparer.Equals(current, item.Value))
+                    return false;
+                accepted++;
+            }
+
+            return accepted == _dict.Count;
+        }
+
+        bool ComparerReady()
+        {
+            if (string.IsNullOrWhiteSpace(_comparerClassName))
+                return true;
+            return _appliedComparerClassName == _comparerClassName;
         }
 
         void FlushEntriesIfMutated()

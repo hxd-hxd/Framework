@@ -1,23 +1,60 @@
 using System.Collections;
 using System.Collections.Generic;
+using UnityEngine;
 
 namespace Framework.Table
 {
     // 作为稀疏表格实现方案
     /// <summary>按字典存储的表格资产基类</summary>
-    public abstract partial class TableDictAssetBase<T> : TableAssetBase<T>
+    public abstract partial class TableDictAssetBase<T> : TableAssetBase<T>, ISerializationCallbackReceiver
     {
         public abstract DictionarySerializable<int, TableRowDict<int, T>> datas { get; set; }
 
+        [System.NonSerialized] bool _extentsValid;
+        [System.NonSerialized] object _extentDatas;
+        [System.NonSerialized] int _minRow;
+        [System.NonSerialized] int _maxRow;
+        [System.NonSerialized] int _minColumn;
+        [System.NonSerialized] int _maxColumn;
+        [System.NonSerialized] int _columnCount;
+
         public override int rowCount { get => datas == null ? 0 : datas.Count; }
 
-        public override int minRow => ScanRowExtent(true);
+        public override int minRow
+        {
+            get
+            {
+                EnsureExtents();
+                return _minRow;
+            }
+        }
 
-        public override int maxRow => ScanRowExtent(false);
+        public override int maxRow
+        {
+            get
+            {
+                EnsureExtents();
+                return _maxRow;
+            }
+        }
 
-        public override int minColumn => ScanColumnExtent(true);
+        public override int minColumn
+        {
+            get
+            {
+                EnsureExtents();
+                return _minColumn;
+            }
+        }
 
-        public override int maxColumn => ScanColumnExtent(false);
+        public override int maxColumn
+        {
+            get
+            {
+                EnsureExtents();
+                return _maxColumn;
+            }
+        }
 
         public override void CollectRowKeys(List<int> keys)
         {
@@ -42,18 +79,8 @@ namespace Framework.Table
         {
             get
             {
-                if (datas == null) return 0;
-                int max = 0;
-                // 方案一：找出最长的一列
-                foreach (var item in datas)
-                {
-                    var row = item.Value;
-                    if (row != null && max < row.Count) max = row.Count;
-                }
-
-                // 方案二：待实现，每次改动列时计算并缓存，频繁调用此属性时方案二更好
-
-                return max;
+                EnsureExtents();
+                return _columnCount;
             }
         }
 
@@ -121,7 +148,10 @@ namespace Framework.Table
         public override bool RemoveRow(int row)
         {
             if (datas == null) return default;
-            return datas.Remove(row);
+            bool removed = datas.Remove(row);
+            if (removed)
+                InvalidateExtents();
+            return removed;
         }
 
         public override bool RemoveColumn(int column)
@@ -131,7 +161,7 @@ namespace Framework.Table
 
         public override bool HasCellData(int row, int column)
         {
-            if (datas == null) return default;
+            if (datas == null || datas.Count == 0) return default;
             if (datas.TryGetValue(row, out var rowData))
             {
                 if (rowData == null) return default;
@@ -143,7 +173,7 @@ namespace Framework.Table
 
         public override bool HasCell(int row, int column)
         {
-            if (datas == null) return default;
+            if (datas == null || datas.Count == 0) return default;
             if (datas.TryGetValue(row, out var rowData))
             {
                 if (rowData == null) return default;
@@ -160,6 +190,16 @@ namespace Framework.Table
                 datas[row] = rowData = CreateRow();
             }
             rowData[column] = data;
+            InvalidateExtents();
+        }
+
+        public void OnBeforeSerialize()
+        {
+        }
+
+        public void OnAfterDeserialize()
+        {
+            InvalidateExtents();
         }
 
         // 可由用户自定义清理的行为，例如设置自定义值
@@ -186,64 +226,69 @@ namespace Framework.Table
         void EnsureDatas()
         {
             if (datas == null)
+            {
                 datas = new DictionarySerializable<int, TableRowDict<int, T>>();
-        }
-
-        int ScanRowExtent(bool minimum)
-        {
-            if (datas == null || datas.Count == 0) return 0;
-            bool any = false;
-            int extent = 0;
-            foreach (var item in datas)
-            {
-                int key = item.Key;
-                if (!any)
-                {
-                    extent = key;
-                    any = true;
-                    continue;
-                }
-                if (minimum)
-                {
-                    if (key < extent) extent = key;
-                }
-                else if (key > extent)
-                {
-                    extent = key;
-                }
+                InvalidateExtents();
             }
-            return any ? extent : 0;
         }
 
-        int ScanColumnExtent(bool minimum)
+        void InvalidateExtents()
         {
-            if (datas == null || datas.Count == 0) return 0;
-            bool any = false;
-            int extent = 0;
-            foreach (var rowEntry in datas)
+            _extentsValid = false;
+        }
+
+        void EnsureExtents()
+        {
+            var current = datas;
+            if (_extentsValid && ReferenceEquals(_extentDatas, current))
+                return;
+
+            _extentDatas = current;
+            _minRow = 0;
+            _maxRow = 0;
+            _minColumn = 0;
+            _maxColumn = 0;
+            _columnCount = 0;
+            _extentsValid = true;
+            if (current == null || current.Count == 0)
+                return;
+
+            bool anyRow = false;
+            bool anyColumn = false;
+            foreach (var item in current)
             {
-                var row = rowEntry.Value;
-                if (row == null) continue;
+                int rowKey = item.Key;
+                if (!anyRow)
+                {
+                    _minRow = rowKey;
+                    _maxRow = rowKey;
+                    anyRow = true;
+                }
+                else
+                {
+                    if (rowKey < _minRow) _minRow = rowKey;
+                    if (rowKey > _maxRow) _maxRow = rowKey;
+                }
+
+                var row = item.Value;
+                if (row == null)
+                    continue;
+                if (_columnCount < row.Count)
+                    _columnCount = row.Count;
                 foreach (var cell in row)
                 {
-                    int key = cell.Key;
-                    if (!any)
+                    int columnKey = cell.Key;
+                    if (!anyColumn)
                     {
-                        extent = key;
-                        any = true;
+                        _minColumn = columnKey;
+                        _maxColumn = columnKey;
+                        anyColumn = true;
                         continue;
                     }
-                    if (minimum)
-                    {
-                        if (key < extent) extent = key;
-                    }
-                    else if (key > extent)
-                    {
-                        extent = key;
-                    }
+                    if (columnKey < _minColumn) _minColumn = columnKey;
+                    if (columnKey > _maxColumn) _maxColumn = columnKey;
                 }
             }
-            return any ? extent : 0;
         }
 
         private bool InternalRemoveCellData(int row, int column, bool remove)
@@ -252,10 +297,10 @@ namespace Framework.Table
             if (datas.TryGetValue(row, out var rowData))
             {
                 if (rowData == null) return default;
-                if (remove)
-                    return rowData.Remove(column);
-                else
-                    return CleanupCellData(rowData, column);
+                bool changed = remove ? rowData.Remove(column) : CleanupCellData(rowData, column);
+                if (changed && remove)
+                    InvalidateExtents();
+                return changed;
             }
             return default;
         }
@@ -277,6 +322,8 @@ namespace Framework.Table
                     if (CleanupCellData(rowData, column)) r = true;
                 }
             }
+            if (r && remove)
+                InvalidateExtents();
             return r;
         }
 

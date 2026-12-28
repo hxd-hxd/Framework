@@ -40,7 +40,9 @@ namespace Framework.Editor
             _table.Repaint = repaint;
             _table.Session.SerializedObject = serializedObject;
             _table.Session.Repaint = repaint;
-            _settings.Load(table, _table, _table.Metrics, _table.Detail, _table.Cell, _model.RowCount, _model.ColumnCount);
+            int rowCount = _model.RowCount;
+            int columnCount = _model.ColumnCount;
+            _settings.Load(table, _table, _table.Metrics, _table.Detail, _table.Cell, rowCount, columnCount);
 
             int indent = EditorGUI.indentLevel;
             EditorGUI.indentLevel = 0;

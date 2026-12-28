@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Framework.Table;
 using UnityEditor;
 
@@ -12,7 +13,14 @@ namespace Framework.Editor
     public abstract class TableAssetTableModel : ITableModel, ISerializedCellSource
     {
         readonly TableAssetBase _table;
+        readonly HashSet<long> _occupied = new HashSet<long>();
+        readonly List<int> _occupiedRows = new List<int>();
+        readonly List<int> _occupiedColumns = new List<int>();
         SerializedObject _serializedObject;
+        bool _occupiedReady;
+        int _cachedRowCount;
+        int _cachedColumnCount;
+        bool _countsReady;
 
         protected TableAssetTableModel(TableAssetBase table, SerializedObject serializedObject)
         {
@@ -29,9 +37,23 @@ namespace Framework.Editor
 
         public TableAssetBase Table => _table;
 
-        public int RowCount => _table != null ? _table.maxRow : 0;
+        public int RowCount
+        {
+            get
+            {
+                EnsureCounts();
+                return _cachedRowCount;
+            }
+        }
 
-        public int ColumnCount => _table != null ? _table.maxColumn : 0;
+        public int ColumnCount
+        {
+            get
+            {
+                EnsureCounts();
+                return _cachedColumnCount;
+            }
+        }
 
         public abstract bool CreateCellMaterializesPrefix { get; }
 
@@ -54,11 +76,20 @@ namespace Framework.Editor
         public virtual void Bind(SerializedObject serializedObject)
         {
             _serializedObject = serializedObject;
+            _countsReady = false;
+            _occupiedReady = false;
+            TableSerializedLookupCache.Begin(serializedObject);
         }
 
         public bool HasCell(int row, int column)
         {
-            return _table != null && _table.HasCell(TableEditorIndex.ToKey(row), TableEditorIndex.ToKey(column));
+            if (_table == null)
+                return false;
+            if (_table.rowCount == 0)
+                return false;
+
+            EnsureOccupied();
+            return _occupied.Contains(OccupiedKey(TableEditorIndex.ToKey(row), TableEditorIndex.ToKey(column)));
         }
 
         public SerializedProperty GetCell(int row, int column)
@@ -91,8 +122,48 @@ namespace Framework.Editor
             Undo.RecordObject(_table, "编辑表格");
             mutate();
             EditorUtility.SetDirty(_table);
+            _countsReady = false;
+            _occupiedReady = false;
+            TableSerializedLookupCache.NotifyAssetWritten();
             if (_serializedObject != null)
+            {
                 _serializedObject.Update();
+                TableSerializedLookupCache.Begin(_serializedObject);
+            }
+        }
+
+        void EnsureCounts()
+        {
+            if (_countsReady)
+                return;
+            _cachedRowCount = _table != null ? _table.maxRow : 0;
+            _cachedColumnCount = _table != null ? _table.maxColumn : 0;
+            _countsReady = true;
+        }
+
+        void EnsureOccupied()
+        {
+            if (_occupiedReady)
+                return;
+
+            _occupied.Clear();
+            _occupiedReady = true;
+            if (_table == null || _table.rowCount == 0)
+                return;
+
+            _table.CollectRowKeys(_occupiedRows);
+            for (int i = 0; i < _occupiedRows.Count; i++)
+            {
+                int rowKey = _occupiedRows[i];
+                _table.CollectColumnKeys(rowKey, _occupiedColumns);
+                for (int c = 0; c < _occupiedColumns.Count; c++)
+                    _occupied.Add(OccupiedKey(rowKey, _occupiedColumns[c]));
+            }
+        }
+
+        static long OccupiedKey(int rowKey, int columnKey)
+        {
+            return ((long)rowKey << 32) | (uint)columnKey;
         }
 
         static bool IsListTable(TableAssetBase table)

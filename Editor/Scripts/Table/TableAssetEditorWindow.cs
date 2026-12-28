@@ -92,27 +92,34 @@ namespace Framework.Editor
                     return s_dedicatedAssetTypes;
 
                 TypeCache.TypeCollection windowTypes = TypeCache.GetTypesWithAttribute<DedicatedTableEditorWindowAttribute>();
-                var claimed = new List<Type>(windowTypes.Count);
-                for (int i = 0; i < windowTypes.Count; i++)
+                List<Type> claimed = TypePool.root.GetList<Type>();
+                try
                 {
-                    Type windowType = windowTypes[i];
-                    if (windowType == null || windowType.IsAbstract)
-                        continue;
-                    if (!typeof(TableAssetEditorWindowBase).IsAssignableFrom(windowType))
-                        continue;
-
-                    object[] attributes = windowType.GetCustomAttributes(typeof(DedicatedTableEditorWindowAttribute), false);
-                    for (int j = 0; j < attributes.Length; j++)
+                    for (int i = 0; i < windowTypes.Count; i++)
                     {
-                        DedicatedTableEditorWindowAttribute attribute = attributes[j] as DedicatedTableEditorWindowAttribute;
-                        Type claimedType = attribute != null ? attribute.AssetType : null;
-                        if (claimedType != null && typeof(TableAssetBase).IsAssignableFrom(claimedType))
-                            claimed.Add(claimedType);
-                    }
-                }
+                        Type windowType = windowTypes[i];
+                        if (windowType == null || windowType.IsAbstract)
+                            continue;
+                        if (!typeof(TableAssetEditorWindowBase).IsAssignableFrom(windowType))
+                            continue;
 
-                s_dedicatedAssetTypes = claimed.ToArray();
-                return s_dedicatedAssetTypes;
+                        object[] attributes = windowType.GetCustomAttributes(typeof(DedicatedTableEditorWindowAttribute), false);
+                        for (int j = 0; j < attributes.Length; j++)
+                        {
+                            DedicatedTableEditorWindowAttribute attribute = attributes[j] as DedicatedTableEditorWindowAttribute;
+                            Type claimedType = attribute != null ? attribute.AssetType : null;
+                            if (claimedType != null && typeof(TableAssetBase).IsAssignableFrom(claimedType))
+                                claimed.Add(claimedType);
+                        }
+                    }
+
+                    s_dedicatedAssetTypes = claimed.ToArray();
+                    return s_dedicatedAssetTypes;
+                }
+                finally
+                {
+                    TypePool.root.Return(claimed);
+                }
             }
         }
 

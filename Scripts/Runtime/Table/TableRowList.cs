@@ -43,14 +43,14 @@ namespace Framework.Table
             value.Clear();
         }
 
-        public IEnumerator<T> GetEnumerator()
+        IEnumerator<T> IEnumerable<T>.GetEnumerator()
         {
             return value.GetEnumerator();
         }
 
         IEnumerator IEnumerable.GetEnumerator()
         {
-            return GetEnumerator();
+            return value.GetEnumerator();
         }
     }
 }

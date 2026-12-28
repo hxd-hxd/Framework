@@ -162,14 +162,21 @@ namespace Framework.Editor
                 return;
 
             string[] names = DirectChildNames(property);
-            for (int i = 0; i < names.Length; i++)
+            try
             {
-                string childPath = JoinPath(path, names[i]);
-                SerializedProperty child = Fresh(childPath);
-                GUIContent childLabel = child != null
-                    ? new GUIContent(string.IsNullOrEmpty(child.displayName) ? child.name : child.displayName)
-                    : new GUIContent(names[i]);
-                ConsiderVisibleLabelWidth(childPath, childLabel, ref widest);
+                for (int i = 0; i < names.Length; i++)
+                {
+                    string childPath = JoinPath(path, names[i]);
+                    SerializedProperty child = Fresh(childPath);
+                    GUIContent childLabel = child != null
+                        ? new GUIContent(string.IsNullOrEmpty(child.displayName) ? child.name : child.displayName)
+                        : new GUIContent(names[i]);
+                    ConsiderVisibleLabelWidth(childPath, childLabel, ref widest);
+                }
+            }
+            finally
+            {
+                TypePool.root.Return(names);
             }
         }
 
@@ -191,14 +198,21 @@ namespace Framework.Editor
                 return;
 
             string[] names = DirectChildNames(element);
-            for (int i = 0; i < names.Length; i++)
+            try
             {
-                string childPath = JoinPath(path, names[i]);
-                SerializedProperty child = Fresh(childPath);
-                GUIContent childLabel = child != null
-                    ? new GUIContent(string.IsNullOrEmpty(child.displayName) ? child.name : child.displayName)
-                    : new GUIContent(names[i]);
-                ConsiderVisibleLabelWidth(childPath, childLabel, ref widest);
+                for (int i = 0; i < names.Length; i++)
+                {
+                    string childPath = JoinPath(path, names[i]);
+                    SerializedProperty child = Fresh(childPath);
+                    GUIContent childLabel = child != null
+                        ? new GUIContent(string.IsNullOrEmpty(child.displayName) ? child.name : child.displayName)
+                        : new GUIContent(names[i]);
+                    ConsiderVisibleLabelWidth(childPath, childLabel, ref widest);
+                }
+            }
+            finally
+            {
+                TypePool.root.Return(names);
             }
         }
 
@@ -545,14 +559,21 @@ namespace Framework.Editor
                 return;
 
             string[] names = DirectChildNames(property);
-            for (int i = 0; i < names.Length; i++)
+            try
             {
-                string childPath = JoinPath(path, names[i]);
-                SerializedProperty child = Fresh(childPath);
-                GUIContent childLabel = child != null
-                    ? new GUIContent(string.IsNullOrEmpty(child.displayName) ? child.name : child.displayName)
-                    : new GUIContent(names[i]);
-                LayoutNode(childPath, childLabel, commitRoot, forceMixed);
+                for (int i = 0; i < names.Length; i++)
+                {
+                    string childPath = JoinPath(path, names[i]);
+                    SerializedProperty child = Fresh(childPath);
+                    GUIContent childLabel = child != null
+                        ? new GUIContent(string.IsNullOrEmpty(child.displayName) ? child.name : child.displayName)
+                        : new GUIContent(names[i]);
+                    LayoutNode(childPath, childLabel, commitRoot, forceMixed);
+                }
+            }
+            finally
+            {
+                TypePool.root.Return(names);
             }
         }
 
@@ -563,83 +584,90 @@ namespace Framework.Editor
                 return;
 
             string[] names = DirectChildNames(property);
-            if (names.Length == 0)
-            {
-                LayoutLeaf(path, label, commitRoot, forceMixed);
-                return;
-            }
-
-            float line = EditorGUIUtility.singleLineHeight;
-            bool header = !EditorGUIUtility.wideMode && label != null && !string.IsNullOrEmpty(label.text);
-            float height = header ? line * 2f + EditorGUIUtility.standardVerticalSpacing : line;
-            Rect row = Take(height);
-            if (!_paint)
-                return;
-
-            Rect fieldRect;
-            if (header)
-            {
-                Rect headerRect = new Rect(row.x, row.y, row.width, line);
-                HandlePropertyContext(headerRect, property, _sourceRow, _sourceColumn);
-                EditorGUI.LabelField(headerRect, label);
-                fieldRect = new Rect(row.x, row.y + line + EditorGUIUtility.standardVerticalSpacing, row.width, line);
-            }
-            else
-            {
-                int indent = EditorGUI.indentLevel;
-                EditorGUI.indentLevel = 0;
-                fieldRect = EditorGUI.PrefixLabel(row, label);
-                EditorGUI.indentLevel = indent;
-                Rect labelRect = row;
-                labelRect.xMax = Mathf.Min(row.xMax, fieldRect.x);
-                if (labelRect.width > 1f)
-                    HandlePropertyContext(labelRect, property, _sourceRow, _sourceColumn);
-            }
-
-            int count = names.Length;
-            float spacing = 4f;
-            if (fieldRect.width < 1f)
-                fieldRect.width = 1f;
-            float slotWidth = count > 0 ? (fieldRect.width - spacing * (count - 1)) / count : fieldRect.width;
-            if (slotWidth < 1f)
-                slotWidth = 1f;
-            float labelWidth = EditorGUIUtility.labelWidth;
-            int savedIndent = EditorGUI.indentLevel;
-            EditorGUI.indentLevel = 0;
             try
             {
-                for (int i = 0; i < count; i++)
+                if (names.Length == 0)
                 {
-                    string childPath = JoinPath(path, names[i]);
-                    SerializedProperty child = Fresh(childPath);
-                    if (child == null)
-                        continue;
+                    LayoutLeaf(path, label, commitRoot, forceMixed);
+                    return;
+                }
 
-                    Rect slot = new Rect(fieldRect.x + i * (slotWidth + spacing), fieldRect.y, slotWidth, line);
-                    GUIContent childLabel = new GUIContent(string.IsNullOrEmpty(child.displayName) ? child.name : child.displayName);
-                    HandlePropertyContext(slot, child, _sourceRow, _sourceColumn);
-                    bool mixed = forceMixed || (commitRoot == null && PathMixed(childPath));
-                    EditorGUIUtility.labelWidth = Mathf.Clamp(EditorStyles.label.CalcSize(childLabel).x, 12f, Mathf.Max(12f, slot.width * 0.5f));
-                    EditorGUI.showMixedValue = mixed;
-                    bool changed;
-                    try
-                    {
-                        changed = DrawLeafControl(slot, child, childLabel);
-                    }
-                    finally
-                    {
-                        EditorGUI.showMixedValue = false;
-                    }
+                float line = EditorGUIUtility.singleLineHeight;
+                bool header = !EditorGUIUtility.wideMode && label != null && !string.IsNullOrEmpty(label.text);
+                float height = header ? line * 2f + EditorGUIUtility.standardVerticalSpacing : line;
+                Rect row = Take(height);
+                if (!_paint)
+                    return;
 
-                    if (changed)
-                        NoteChange(commitRoot ?? childPath);
+                Rect fieldRect;
+                if (header)
+                {
+                    Rect headerRect = new Rect(row.x, row.y, row.width, line);
+                    HandlePropertyContext(headerRect, property, _sourceRow, _sourceColumn);
+                    EditorGUI.LabelField(headerRect, label);
+                    fieldRect = new Rect(row.x, row.y + line + EditorGUIUtility.standardVerticalSpacing, row.width, line);
+                }
+                else
+                {
+                    int indent = EditorGUI.indentLevel;
+                    EditorGUI.indentLevel = 0;
+                    fieldRect = EditorGUI.PrefixLabel(row, label);
+                    EditorGUI.indentLevel = indent;
+                    Rect labelRect = row;
+                    labelRect.xMax = Mathf.Min(row.xMax, fieldRect.x);
+                    if (labelRect.width > 1f)
+                        HandlePropertyContext(labelRect, property, _sourceRow, _sourceColumn);
+                }
+
+                int count = names.Length;
+                float spacing = 4f;
+                if (fieldRect.width < 1f)
+                    fieldRect.width = 1f;
+                float slotWidth = count > 0 ? (fieldRect.width - spacing * (count - 1)) / count : fieldRect.width;
+                if (slotWidth < 1f)
+                    slotWidth = 1f;
+                float labelWidth = EditorGUIUtility.labelWidth;
+                int savedIndent = EditorGUI.indentLevel;
+                EditorGUI.indentLevel = 0;
+                try
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        string childPath = JoinPath(path, names[i]);
+                        SerializedProperty child = Fresh(childPath);
+                        if (child == null)
+                            continue;
+
+                        Rect slot = new Rect(fieldRect.x + i * (slotWidth + spacing), fieldRect.y, slotWidth, line);
+                        GUIContent childLabel = new GUIContent(string.IsNullOrEmpty(child.displayName) ? child.name : child.displayName);
+                        HandlePropertyContext(slot, child, _sourceRow, _sourceColumn);
+                        bool mixed = forceMixed || (commitRoot == null && PathMixed(childPath));
+                        EditorGUIUtility.labelWidth = Mathf.Clamp(EditorStyles.label.CalcSize(childLabel).x, 12f, Mathf.Max(12f, slot.width * 0.5f));
+                        EditorGUI.showMixedValue = mixed;
+                        bool changed;
+                        try
+                        {
+                            changed = DrawLeafControl(slot, child, childLabel);
+                        }
+                        finally
+                        {
+                            EditorGUI.showMixedValue = false;
+                        }
+
+                        if (changed)
+                            NoteChange(commitRoot ?? childPath);
+                    }
+                }
+                finally
+                {
+                    EditorGUI.showMixedValue = false;
+                    EditorGUIUtility.labelWidth = labelWidth;
+                    EditorGUI.indentLevel = savedIndent;
                 }
             }
             finally
             {
-                EditorGUI.showMixedValue = false;
-                EditorGUIUtility.labelWidth = labelWidth;
-                EditorGUI.indentLevel = savedIndent;
+                TypePool.root.Return(names);
             }
         }
 
@@ -749,11 +777,15 @@ namespace Framework.Editor
             if (_sourceIsDefault)
             {
                 RestoreDefaultItem();
+                TableSerializedLookupCache.NotifyAssetWritten();
                 SerializedObject serializedObject = _context != null && _context.Session != null
                     ? _context.Session.SerializedObject
                     : null;
                 if (serializedObject != null)
+                {
                     serializedObject.Update();
+                    TableSerializedLookupCache.Begin(serializedObject);
+                }
             }
 
             return _pending != null;
@@ -1196,10 +1228,17 @@ namespace Framework.Editor
         static string[] DirectChildNames(SerializedProperty property)
         {
             List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(property, true);
-            string[] names = new string[children.Count];
-            for (int i = 0; i < children.Count; i++)
-                names[i] = children[i].name;
-            return names;
+            try
+            {
+                string[] names = TypePool.root.GetArray<string>(children.Count);
+                for (int i = 0; i < children.Count; i++)
+                    names[i] = children[i].name;
+                return names;
+            }
+            finally
+            {
+                TypePool.root.Return(children);
+            }
         }
 
         static string JoinPath(string parent, string child)

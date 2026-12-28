@@ -9,15 +9,18 @@ namespace Framework.Editor
 
         public static SerializedProperty FindDatas(SerializedObject serializedObject)
         {
-            if (serializedObject == null)
-                return null;
-            return serializedObject.FindProperty(DatasPropertyName);
+            return TableSerializedLookupCache.FindRoot(serializedObject, DatasPropertyName);
         }
 
         public static SerializedProperty FindCell(SerializedObject serializedObject, int rowKey, int columnKey)
         {
             if (rowKey < 1 || columnKey < 1)
                 return null;
+
+            SerializedProperty cached;
+            if (TableSerializedLookupCache.TryGetCell(serializedObject, rowKey, columnKey, out cached))
+                return cached;
+
             SerializedProperty datas = FindDatas(serializedObject);
             if (datas == null)
                 return null;

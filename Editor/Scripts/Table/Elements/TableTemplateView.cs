@@ -25,9 +25,16 @@ namespace Framework.Editor
             {
                 List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(defaults, true);
                 EditorGUI.indentLevel++;
-                for (int i = 0; i < children.Count; i++)
-                    EditorGUILayout.PropertyField(children[i], true);
-                EditorGUI.indentLevel--;
+                try
+                {
+                    for (int i = 0; i < children.Count; i++)
+                        EditorGUILayout.PropertyField(children[i], true);
+                }
+                finally
+                {
+                    EditorGUI.indentLevel--;
+                    TypePool.root.Return(children);
+                }
             }
 
             EditorGUILayout.Space(2f);

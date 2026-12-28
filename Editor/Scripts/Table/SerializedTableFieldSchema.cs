@@ -22,6 +22,14 @@ namespace Framework.Editor
             get { return _fields; }
         }
 
+        public bool IsCurrent(SerializedObject serializedObject)
+        {
+            int targetId = serializedObject != null && serializedObject.targetObject != null
+                ? serializedObject.targetObject.GetInstanceID()
+                : 0;
+            return targetId != 0 && targetId == _fieldsTargetId && _fields.Count > 0;
+        }
+
         public int CellFieldCount
         {
             get { return _cellFieldCount; }
@@ -58,34 +66,48 @@ namespace Framework.Editor
                 return;
 
             List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(sample, true);
-            List<TableField> pending = new List<TableField>(children.Count);
-            for (int i = 0; i < children.Count; i++)
+            try
             {
-                SerializedProperty child = children[i];
-                pending.Add(new TableField
+                List<TableField> pending = TypePool.root.GetList<TableField>();
+                try
                 {
-                    Name = child.name,
-                    Label = LabelFor(child.name, customLabel),
-                    ShowInCell = ShowInCell(child),
-                    PropertyType = child.propertyType,
-                    TypeName = child.type
-                });
-            }
+                    for (int i = 0; i < children.Count; i++)
+                    {
+                        SerializedProperty child = children[i];
+                        pending.Add(new TableField
+                        {
+                            Name = child.name,
+                            Label = LabelFor(child.name, customLabel),
+                            ShowInCell = ShowInCell(child),
+                            PropertyType = child.propertyType,
+                            TypeName = child.type
+                        });
+                    }
 
-            if (preferredOrder != null)
-            {
-                for (int i = 0; i < preferredOrder.Length; i++)
+                    if (preferredOrder != null)
+                    {
+                        for (int i = 0; i < preferredOrder.Length; i++)
+                        {
+                            int index = IndexOfName(pending, preferredOrder[i]);
+                            if (index < 0)
+                                continue;
+                            _fields.Add(pending[index]);
+                            pending.RemoveAt(index);
+                        }
+                    }
+
+                    for (int i = 0; i < pending.Count; i++)
+                        _fields.Add(pending[i]);
+                }
+                finally
                 {
-                    int index = IndexOfName(pending, preferredOrder[i]);
-                    if (index < 0)
-                        continue;
-                    _fields.Add(pending[index]);
-                    pending.RemoveAt(index);
+                    TypePool.root.Return(pending);
                 }
             }
-
-            for (int i = 0; i < pending.Count; i++)
-                _fields.Add(pending[i]);
+            finally
+            {
+                TypePool.root.Return(children);
+            }
 
             float widest = 0f;
             for (int i = 0; i < _fields.Count; i++)

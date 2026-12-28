@@ -64,8 +64,15 @@ namespace Framework.Editor
                 if (cell.propertyType == SerializedPropertyType.Generic && !cell.isArray)
                 {
                     List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(cell, true);
-                    for (int i = 0; i < children.Count; i++)
-                        DrawDetailProperty(children[i], null, null, false);
+                    try
+                    {
+                        for (int i = 0; i < children.Count; i++)
+                            DrawDetailProperty(children[i], null, null, false);
+                    }
+                    finally
+                    {
+                        TypePool.root.Return(children);
+                    }
                 }
                 else
                 {
@@ -104,8 +111,15 @@ namespace Framework.Editor
             if (cell != null && cell.propertyType == SerializedPropertyType.Generic && !cell.isArray)
             {
                 List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(cell, true);
-                for (int i = 0; i < children.Count; i++)
-                    ConsiderVisibleLabelWidth(children[i], ref widest);
+                try
+                {
+                    for (int i = 0; i < children.Count; i++)
+                        ConsiderVisibleLabelWidth(children[i], ref widest);
+                }
+                finally
+                {
+                    TypePool.root.Return(children);
+                }
             }
 
             float panelWidth = PanelWidth > 1f ? PanelWidth : TableView.DetailDefaultWidth;
@@ -136,8 +150,15 @@ namespace Framework.Editor
                 return;
 
             List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(property, true);
-            for (int i = 0; i < children.Count; i++)
-                ConsiderVisibleLabelWidth(children[i], ref widest);
+            try
+            {
+                for (int i = 0; i < children.Count; i++)
+                    ConsiderVisibleLabelWidth(children[i], ref widest);
+            }
+            finally
+            {
+                TypePool.root.Return(children);
+            }
         }
 
         static void ConsiderListElementLabelWidth(SerializedProperty element, ref float widest)
@@ -157,8 +178,15 @@ namespace Framework.Editor
                 return;
 
             List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(element, true);
-            for (int i = 0; i < children.Count; i++)
-                ConsiderVisibleLabelWidth(children[i], ref widest);
+            try
+            {
+                for (int i = 0; i < children.Count; i++)
+                    ConsiderVisibleLabelWidth(children[i], ref widest);
+            }
+            finally
+            {
+                TypePool.root.Return(children);
+            }
         }
 
         static string LabelName(SerializedProperty property)
@@ -251,8 +279,15 @@ namespace Framework.Editor
             try
             {
                 List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(property, true);
-                for (int i = 0; i < children.Count; i++)
-                    DrawDetailProperty(children[i], null, commitRoot, commitRoot != null && mixed);
+                try
+                {
+                    for (int i = 0; i < children.Count; i++)
+                        DrawDetailProperty(children[i], null, commitRoot, commitRoot != null && mixed);
+                }
+                finally
+                {
+                    TypePool.root.Return(children);
+                }
             }
             finally
             {
@@ -397,9 +432,16 @@ namespace Framework.Editor
                     return height;
 
                 List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(property, true);
-                for (int i = 0; i < children.Count; i++)
-                    height += spacing + MeasureDetailProperty(children[i], null, commitRoot, commitRoot != null && mixed);
-                return height;
+                try
+                {
+                    for (int i = 0; i < children.Count; i++)
+                        height += spacing + MeasureDetailProperty(children[i], null, commitRoot, commitRoot != null && mixed);
+                    return height;
+                }
+                finally
+                {
+                    TypePool.root.Return(children);
+                }
             }
 
             return mixed
@@ -425,14 +467,21 @@ namespace Framework.Editor
             try
             {
                 List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(property, true);
-                for (int i = 0; i < children.Count; i++)
+                try
                 {
-                    SerializedProperty child = children[i];
-                    float height = MeasureDetailProperty(child, null, commitRoot, commitRoot != null && mixed);
-                    Rect childRect = new Rect(rect.x, y, rect.width, height);
-                    childRect = EditorGUI.IndentedRect(childRect);
-                    DrawDetailProperty(childRect, child, null, commitRoot, commitRoot != null && mixed);
-                    y += height + EditorGUIUtility.standardVerticalSpacing;
+                    for (int i = 0; i < children.Count; i++)
+                    {
+                        SerializedProperty child = children[i];
+                        float height = MeasureDetailProperty(child, null, commitRoot, commitRoot != null && mixed);
+                        Rect childRect = new Rect(rect.x, y, rect.width, height);
+                        childRect = EditorGUI.IndentedRect(childRect);
+                        DrawDetailProperty(childRect, child, null, commitRoot, commitRoot != null && mixed);
+                        y += height + EditorGUIUtility.standardVerticalSpacing;
+                    }
+                }
+                finally
+                {
+                    TypePool.root.Return(children);
                 }
             }
             finally

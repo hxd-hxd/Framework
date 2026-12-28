@@ -23,7 +23,10 @@ namespace Framework.Editor
         {
             SerializedObject serializedObject = SerializedObject;
             if (serializedObject != null && serializedObject.targetObject != null)
+            {
                 serializedObject.ApplyModifiedProperties();
+                TableSerializedLookupCache.Invalidate();
+            }
             Defer(undoName, mutate);
             GUIUtility.ExitGUI();
         }
@@ -52,12 +55,15 @@ namespace Framework.Editor
                 return;
 
             serializedObject.Update();
+            TableSerializedLookupCache.Begin(serializedObject);
             Undo.IncrementCurrentGroup();
             if (mutate != null)
                 mutate();
             if (AfterMutate != null)
                 AfterMutate();
-            serializedObject.ApplyModifiedProperties();
+            if (serializedObject.ApplyModifiedProperties())
+                TableSerializedLookupCache.NotifyAssetWritten();
+            TableSerializedLookupCache.Invalidate();
             Undo.SetCurrentGroupName(undoName);
             if (Repaint != null)
                 Repaint();

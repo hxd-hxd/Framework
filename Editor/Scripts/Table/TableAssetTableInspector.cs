@@ -10,6 +10,8 @@ namespace Framework.Editor
     /// </summary>
     public abstract class TableAssetTableInspector : TableAssetBaseEditor
     {
+        readonly TableSerializedUpdateGate _serializedUpdate = new TableSerializedUpdateGate();
+
         public override bool RequiresConstantRepaint()
         {
             if (IsEditingInWindow)
@@ -38,7 +40,7 @@ namespace Framework.Editor
 
             bool touchSerialized = eventType != UnityEngine.EventType.MouseMove && eventType != UnityEngine.EventType.ScrollWheel;
             if (touchSerialized)
-                serializedObject.Update();
+                _serializedUpdate.UpdateIfNeeded(serializedObject);
 
             DrawScript();
             if (editingInWindow)
@@ -47,7 +49,8 @@ namespace Framework.Editor
                 DrawSizeLabel(table);
                 if (GUILayout.Button("聚焦窗口"))
                     FocusEditorWindow(table);
-                serializedObject.ApplyModifiedProperties();
+                _serializedUpdate.NoteApplied(serializedObject.ApplyModifiedProperties());
+                TableSerializedLookupCache.Invalidate();
                 return;
             }
 
@@ -61,8 +64,11 @@ namespace Framework.Editor
 
             EditorGUILayout.Space(4f);
             DrawTableContent(table, EditorGUIUtility.currentViewWidth);
-            if (serializedObject.ApplyModifiedProperties())
+            bool applied = serializedObject.ApplyModifiedProperties();
+            _serializedUpdate.NoteApplied(applied);
+            if (applied)
                 NotifyContentChanged();
+            TableSerializedLookupCache.Invalidate();
         }
 
         protected abstract bool IsEditingInWindow { get; }

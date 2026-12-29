@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 
@@ -54,17 +55,34 @@ namespace Framework.Prob
         /// <summary>随机获取一个直属概率项</summary>
         TProbItem GetRandomDirectlyItem();
 
+        /// <summary>随机获取一个直属概率项
+        /// <para><paramref name="randomPV"/>：提供的随机值，0 到 100</para>
+        /// </summary>
+        TProbItem GetRandomDirectlyItem(float randomPV);
+
         /// <summary>随机获取一个直属分支</summary>
         TProbBranch GetRandomDirectlyBranch();
 
-        /// <summary>随机获取一个直属分支的直属概率项</summary>
-        TProbItem GetRandomDirectlyBranchItem();
+        /// <summary>随机获取一个直属分支
+        /// <para><paramref name="randomPV"/>：提供的随机值，0 到 100</para>
+        /// </summary>
+        TProbBranch GetRandomDirectlyBranch(float randomPV);
 
         /// <summary>在所有内容中获取随机分支</summary>
         TProbBranch GetRandomBranch();
 
+        /// <summary>在所有内容中获取随机分支
+        /// <para><paramref name="randomPV"/>：提供的随机值，0 到 100</para>
+        /// </summary>
+        TProbBranch GetRandomBranch(float randomPV);
+
         /// <summary>在所有内容中获取随机项</summary>
         TProbItem GetRandomItem();
+
+        /// <summary>在所有内容中获取随机项
+        /// <para><paramref name="randomPV"/>：提供的随机值，0 到 100</para>
+        /// </summary>
+        TProbItem GetRandomItem(float randomPV);
 
         /// <summary>
         /// 查找一个符合条件的 概率项

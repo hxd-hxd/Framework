@@ -33,6 +33,16 @@ MonoBehaviour:
                 - _key: 1
                   _value: 0
                 _comparerClassName: 
+              _probDevice:
+                _containerName: Node
+                _isDirty: 1
+                _items: []
+                _branchs: []
+              _probDevice_int:
+                _containerName: Node
+                _isDirty: 1
+                _items: []
+                _branchs: []
           _comparerClassName: 
     - _key: 4
       _value:
@@ -40,7 +50,7 @@ MonoBehaviour:
           _entries:
           - _key: 3
             _value:
-              _value: "第一行\n第二行\n第三行"
+              _value: "\u7B2C\u4E00\u884C\n\u7B2C\u4E8C\u884C\n\u7B2C\u4E09\u884C"
               a: 6
               b: 0
               _intArray: 
@@ -48,6 +58,16 @@ MonoBehaviour:
               _intDict:
                 _entries: []
                 _comparerClassName: 
+              _probDevice:
+                _containerName: Node
+                _isDirty: 1
+                _items: []
+                _branchs: []
+              _probDevice_int:
+                _containerName: Node
+                _isDirty: 1
+                _items: []
+                _branchs: []
           _comparerClassName: 
     _comparerClassName: 
 --- !u!114 &263919232804577225
@@ -64,15 +84,20 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   settingsData:
     _tableDetailViewOpen: 1
-    _tableDetailViewWidth: 293
-    _alwaysShowFields: 0
+    _tableDetailViewWidth: 341
+    _alwaysShowFields: 1
     _forceDefaultRowHeight: 0
     _showFieldNamesInCell: 0
+    _swapRowColumn: 0
+    _expandFieldsByColumn: 1
     _defaultRowHight: 46
     _defaultColumnWidth: 80
     _rowsHight:
       _entries: []
       _comparerClassName: 
     _columnsWidth:
+      _entries: []
+      _comparerClassName: 
+    _fieldColumnsWidth:
       _entries: []
       _comparerClassName: 

@@ -167,17 +167,23 @@ namespace Framework.Prob
             return p;
         }
 
+        public TProbItem GetRandomDirectlyItem(float randomPV)
+        {
+            OnBindOwner();
+            TProbItem p = items.RandomProb(randomPV);
+            return p;
+        }
+
         public TProbBranch GetRandomDirectlyBranch()
         {
             OnBindOwner();
             return branchs.RandomProb(randomProvider);
         }
 
-        public TProbItem GetRandomDirectlyBranchItem()
+        public TProbBranch GetRandomDirectlyBranch(float randomPV)
         {
             OnBindOwner();
-            TProbBranch p = GetRandomDirectlyBranch();
-            return p?.GetRandomDirectlyItem();
+            return branchs.RandomProb(randomPV);
         }
 
         public TProbBranch GetRandomBranch()
@@ -190,6 +196,23 @@ namespace Framework.Prob
                 if (next)
                 {
                     var b1 = b.GetRandomDirectlyBranch();
+                    if (b == b1) break;
+                    b = b1;
+                }
+            }
+            return b;
+        }
+
+        public TProbBranch GetRandomBranch(float randomPV)
+        {
+            OnBindOwner();
+            var b = GetRandomDirectlyBranch();
+            while (b != null)
+            {
+                bool next = randomProvider.RandomProbValue() <= 50 ? false : true;
+                if (next)
+                {
+                    var b1 = b.GetRandomDirectlyBranch(randomPV);
                     if (b == b1) break;
                     b = b1;
                 }
@@ -211,6 +234,35 @@ namespace Framework.Prob
                 b.UpdateValidProbs();
 
                 var p = b.validProbs.InternalRandomProb(randomProvider, b.probRanges);
+                // 随机到容器继续
+                if (p is IContainer<TValue, TProbBranch, TProbItem> c)
+                {
+                    b = c;
+                    continue;
+                }
+
+                r = p as TProbItem;
+                break;
+            }
+            return r;
+        }
+
+        /// <summary>随机获取一个概率项的结果，会在所有项和分支中随机
+        /// <para><paramref name="randomPV"/>：提供的随机值，0 到 100</para>
+        /// </summary>
+        public virtual TProbItem GetRandomItem(float randomPV)
+        {
+            OnBindOwner();
+            // 因为分支既可以有项也可以有下级分支，所以要在项和分支里共同随机
+
+            TProbItem r = default;
+            IContainer<TValue, TProbBranch, TProbItem> b = this;
+
+            while (b != null)
+            {
+                b.UpdateValidProbs();
+
+                var p = b.validProbs.InternalRandomProb(randomPV, b.probRanges);
                 // 随机到容器继续
                 if (p is IContainer<TValue, TProbBranch, TProbItem> c)
                 {

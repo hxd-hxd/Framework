@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using UnityEditor;
+using UnityEngine;
 
 namespace Framework.Editor
 {
@@ -10,6 +12,9 @@ namespace Framework.Editor
     /// </summary>
     public static class SerializedPropertyChildren
     {
+        static MethodInfo s_getFieldInfo;
+        static bool s_fieldInfoLookupFailed;
+
         public static SerializedProperty FindChild(this SerializedProperty parent, string name)
         {
             if (parent == null || string.IsNullOrEmpty(name))
@@ -59,18 +64,73 @@ namespace Framework.Editor
 
             var children = CollectDirectChildren(parent, visibleOnly);
             // 字典格子在 HideInInspector 的 _entries 下面。NextVisible 看不到这些子字段，但字段本身是要画的。
-            bool storedVisibleOnly = visibleOnly;
+            // 回退时仍去掉字段自己带 HideInInspector 的项，避免把字典内部列表当成可绘制子字段。
             if (visibleOnly && children.Count == 0 && parent.hasChildren)
             {
                 TypePool.root.Return(children);
-                children = CollectDirectChildren(parent, false);
-                storedVisibleOnly = false;
+                List<SerializedProperty> all = CollectDirectChildren(parent, false);
+                TableSerializedLookupCache.StoreChildren(parent, false, all);
+                children = WithoutHiddenChildren(all);
+                TypePool.root.Return(all);
             }
 
             TableSerializedLookupCache.StoreChildren(parent, visibleOnly, children);
-            if (storedVisibleOnly != visibleOnly)
-                TableSerializedLookupCache.StoreChildren(parent, false, children);
             return children;
+        }
+
+        static List<SerializedProperty> WithoutHiddenChildren(List<SerializedProperty> children)
+        {
+            var visible = TypePool.root.GetList<SerializedProperty>();
+            if (children == null)
+                return visible;
+
+            for (int i = 0; i < children.Count; i++)
+            {
+                SerializedProperty child = children[i];
+                if (child != null && !IsHiddenInInspector(child))
+                    visible.Add(child.Copy());
+            }
+
+            return visible;
+        }
+
+        static bool IsHiddenInInspector(SerializedProperty property)
+        {
+            FieldInfo field = FindField(property);
+            return field != null && field.IsDefined(typeof(HideInInspector), true);
+        }
+
+        static FieldInfo FindField(SerializedProperty property)
+        {
+            if (property == null)
+                return null;
+
+            try
+            {
+                if (s_getFieldInfo == null && !s_fieldInfoLookupFailed)
+                {
+                    Type utility = typeof(UnityEditor.Editor).Assembly.GetType("UnityEditor.ScriptAttributeUtility");
+                    s_getFieldInfo = utility != null
+                        ? utility.GetMethod(
+                            "GetFieldInfoFromProperty",
+                            BindingFlags.Static | BindingFlags.NonPublic,
+                            null,
+                            new[] { typeof(SerializedProperty), typeof(Type).MakeByRefType() },
+                            null)
+                        : null;
+                    s_fieldInfoLookupFailed = s_getFieldInfo == null;
+                }
+
+                if (s_getFieldInfo == null)
+                    return null;
+
+                object[] args = { property, null };
+                return s_getFieldInfo.Invoke(null, args) as FieldInfo;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
 
         static List<SerializedProperty> CollectDirectChildren(SerializedProperty parent, bool visibleOnly)

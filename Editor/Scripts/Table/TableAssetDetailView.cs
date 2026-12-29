@@ -7,13 +7,18 @@ namespace Framework.Editor
     /// <summary>默认表的格子详情。字段来自当前格子的序列化结果。属性名按最长的一条对齐，列宽不超过详情栏一半。字符串按内容增高。多选时值相同显示具体值，不同则画成横杠，只把改过的路径写回选中格。属性上右键可以复制、粘贴该属性。数组和 List 按可拖拽列表绘制。</summary>
     public sealed class TableAssetDetailView : TableDetailView
     {
+        const float StringIndentStep = 15f;
+        const float StringRowFallbackPad = 20f;
+        const float StringListHandleWidth = 20f;
+
         readonly ITableModel _table;
         readonly ISerializedCellSource _model;
         readonly SerializedTableClipboard _clipboard;
         readonly List<int> _selectedRows = new List<int>(8);
         readonly List<int> _selectedColumns = new List<int>(8);
         readonly Dictionary<string, bool> _mixedCache = new Dictionary<string, bool>();
-        float _stringFieldWidth;
+        readonly Dictionary<string, float> _stringRowWidths = new Dictionary<string, float>();
+        float _stringRowWidth;
         TableContext _context;
         SerializedProperty _cell;
         int _row = -1;
@@ -146,7 +151,7 @@ namespace Framework.Editor
                 return;
             }
 
-            if (property.propertyType != SerializedPropertyType.Generic || !property.hasVisibleChildren)
+            if (!HasDrawableGenericChildren(property))
                 return;
 
             List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(property, true);
@@ -174,7 +179,7 @@ namespace Framework.Editor
                 return;
             }
 
-            if (element.propertyType != SerializedPropertyType.Generic || !element.hasVisibleChildren)
+            if (!HasDrawableGenericChildren(element))
                 return;
 
             List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(element, true);
@@ -182,6 +187,22 @@ namespace Framework.Editor
             {
                 for (int i = 0; i < children.Count; i++)
                     ConsiderVisibleLabelWidth(children[i], ref widest);
+            }
+            finally
+            {
+                TypePool.root.Return(children);
+            }
+        }
+
+        static bool HasDrawableGenericChildren(SerializedProperty property)
+        {
+            if (property == null || property.propertyType != SerializedPropertyType.Generic || property.isArray)
+                return false;
+
+            List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(property, true);
+            try
+            {
+                return children.Count > 0;
             }
             finally
             {
@@ -202,37 +223,23 @@ namespace Framework.Editor
             if (property == null)
                 return;
 
-            if (property.propertyType == SerializedPropertyType.String)
-            {
-                DrawStringProperty(property, label, commitRoot, forceMixed);
-                return;
-            }
-
-            if (property.propertyType != SerializedPropertyType.String && property.isArray)
-            {
-                DrawArrayProperty(property, label, commitRoot, forceMixed);
-                return;
-            }
-
-            if (property.propertyType == SerializedPropertyType.Generic && property.hasVisibleChildren)
-            {
-                DrawGenericProperty(property, label, commitRoot, forceMixed);
-                return;
-            }
-
-            DrawLeafProperty(property, label, commitRoot, forceMixed);
-        }
-
-        void DrawLeafProperty(SerializedProperty property, GUIContent label, string commitRoot, bool forceMixed)
-        {
             GUIContent shown = ResolveLabel(property, label);
-            string path = RelativeOf(property);
-            bool mixed = forceMixed || (commitRoot == null && PathMixed(path));
-            float height = mixed
-                ? SerializedMixedPropertyGUI.LeafHeight(property, shown)
-                : EditorGUI.GetPropertyHeight(property, shown, false);
-            Rect rect = EditorGUILayout.GetControlRect(shown != GUIContent.none && !string.IsNullOrEmpty(shown.text), height);
-            DrawLeafProperty(rect, property, shown, commitRoot, mixed);
+            bool hasLabel = shown != null && shown != GUIContent.none && !string.IsNullOrEmpty(shown.text);
+            float height = MeasureDetailProperty(property, shown, commitRoot, forceMixed, 0f);
+            if (height < 1f)
+                height = EditorGUIUtility.singleLineHeight;
+
+            Rect rect = EditorGUILayout.GetControlRect(hasLabel, height);
+            int indent = EditorGUI.indentLevel;
+            EditorGUI.indentLevel = 0;
+            try
+            {
+                DrawDetailProperty(rect, property, label, commitRoot, forceMixed);
+            }
+            finally
+            {
+                EditorGUI.indentLevel = indent;
+            }
         }
 
         void DrawLeafProperty(Rect rect, SerializedProperty property, GUIContent shown, string commitRoot, bool mixed)
@@ -264,79 +271,15 @@ namespace Framework.Editor
                 ApplyPath(commitRoot ?? path);
         }
 
-        void DrawGenericProperty(SerializedProperty property, GUIContent label, string commitRoot, bool forceMixed)
+        float MeasureArrayList(SerializedProperty property, string writePath, bool mixed, float rowWidth)
         {
-            GUIContent shown = ResolveLabel(property, label);
-            string path = RelativeOf(property);
-            bool mixed = forceMixed || (commitRoot == null && PathMixed(path));
-            Rect foldRect = EditorGUILayout.GetControlRect(true);
-            HandlePropertyContext(foldRect, property);
-            bool expanded = DrawFoldout(foldRect, property, shown, mixed);
-            if (!expanded)
-                return;
-
-            EditorGUI.indentLevel++;
-            try
-            {
-                List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(property, true);
-                try
-                {
-                    for (int i = 0; i < children.Count; i++)
-                        DrawDetailProperty(children[i], null, commitRoot, commitRoot != null && mixed);
-                }
-                finally
-                {
-                    TypePool.root.Return(children);
-                }
-            }
-            finally
-            {
-                EditorGUI.indentLevel--;
-            }
-        }
-
-        void DrawArrayProperty(SerializedProperty property, GUIContent label, string commitRoot, bool forceMixed)
-        {
-            GUIContent shown = ResolveLabel(property, label);
-            string path = RelativeOf(property);
-            bool mixed = forceMixed || (commitRoot == null && PathMixed(path));
-            string writePath = commitRoot ?? path;
-            Rect foldRect = EditorGUILayout.GetControlRect(true);
-            HandlePropertyContext(foldRect, property);
-            bool sizeChanged;
-            bool expanded = SerializedArrayListGUI.DrawHeader(foldRect, property, shown, mixed, out sizeChanged);
-            if (sizeChanged)
-            {
-                ApplyPath(writePath);
-                RefreshCell(path, out property);
-                if (property == null)
-                    return;
-            }
-
-            if (!expanded)
-                return;
-
-            EditorGUI.indentLevel++;
-            try
-            {
-                float height = MeasureArrayList(property, writePath, mixed);
-                Rect listRect = EditorGUILayout.GetControlRect(false, height);
-                DrawArrayList(listRect, property, path, writePath, mixed);
-            }
-            finally
-            {
-                EditorGUI.indentLevel--;
-            }
-        }
-
-        float MeasureArrayList(SerializedProperty property, string writePath, bool mixed)
-        {
+            float elementWidth = rowWidth > 1f ? Mathf.Max(40f, rowWidth - StringListHandleWidth) : 0f;
             return SerializedArrayListGUI.GetHeight(property, (array, index) =>
             {
                 if (array == null || index < 0 || index >= array.arraySize)
                     return SerializedArrayListGUI.ElementHeight(EditorGUIUtility.singleLineHeight);
                 SerializedProperty element = array.GetArrayElementAtIndex(index);
-                return SerializedArrayListGUI.ElementHeight(MeasureDetailProperty(element, ListElementLabel(element), writePath, mixed));
+                return SerializedArrayListGUI.ElementHeight(MeasureDetailProperty(element, ListElementLabel(element), writePath, mixed, elementWidth));
             });
         }
 
@@ -359,7 +302,8 @@ namespace Framework.Editor
                     if (array == null || index < 0 || index >= array.arraySize)
                         return SerializedArrayListGUI.ElementHeight(EditorGUIUtility.singleLineHeight);
                     SerializedProperty element = array.GetArrayElementAtIndex(index);
-                    return SerializedArrayListGUI.ElementHeight(MeasureDetailProperty(element, ListElementLabel(element), writePath, mixed));
+                    float elementWidth = Mathf.Max(40f, listRect.width - StringListHandleWidth);
+                    return SerializedArrayListGUI.ElementHeight(MeasureDetailProperty(element, ListElementLabel(element), writePath, mixed, elementWidth));
                 });
 
             if (!changed)
@@ -391,7 +335,7 @@ namespace Framework.Editor
                 return;
             }
 
-            if (property.propertyType == SerializedPropertyType.Generic && property.hasVisibleChildren)
+            if (HasDrawableGenericChildren(property))
             {
                 DrawGenericProperty(rect, property, label, commitRoot, forceMixed);
                 return;
@@ -403,7 +347,7 @@ namespace Framework.Editor
             DrawLeafProperty(rect, property, shown, commitRoot, mixed);
         }
 
-        float MeasureDetailProperty(SerializedProperty property, GUIContent label, string commitRoot, bool forceMixed)
+        float MeasureDetailProperty(SerializedProperty property, GUIContent label, string commitRoot, bool forceMixed, float rowWidth)
         {
             if (property == null)
                 return 0f;
@@ -415,27 +359,28 @@ namespace Framework.Editor
             float spacing = EditorGUIUtility.standardVerticalSpacing;
 
             if (property.propertyType == SerializedPropertyType.String)
-                return MeasureStringHeight(property, shown, mixed);
+                return MeasureStringHeight(property, shown, mixed, rowWidth);
 
             if (property.propertyType != SerializedPropertyType.String && property.isArray)
             {
                 float height = line;
                 if (!property.isExpanded)
                     return height;
-                return height + spacing + MeasureArrayList(property, commitRoot ?? path, mixed);
+                return height + spacing + MeasureArrayList(property, commitRoot ?? path, mixed, ChildRowWidth(rowWidth));
             }
 
-            if (property.propertyType == SerializedPropertyType.Generic && property.hasVisibleChildren)
+            if (HasDrawableGenericChildren(property))
             {
                 float height = line;
                 if (!property.isExpanded)
                     return height;
 
+                float childWidth = ChildRowWidth(rowWidth);
                 List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(property, true);
                 try
                 {
                     for (int i = 0; i < children.Count; i++)
-                        height += spacing + MeasureDetailProperty(children[i], null, commitRoot, commitRoot != null && mixed);
+                        height += spacing + MeasureDetailProperty(children[i], null, commitRoot, commitRoot != null && mixed, childWidth);
                     return height;
                 }
                 finally
@@ -463,7 +408,7 @@ namespace Framework.Editor
 
             float y = foldRect.yMax + EditorGUIUtility.standardVerticalSpacing;
             int indent = EditorGUI.indentLevel;
-            EditorGUI.indentLevel = indent + 1;
+            EditorGUI.indentLevel = 0;
             try
             {
                 List<SerializedProperty> children = SerializedPropertyChildren.CopyDirectChildren(property, true);
@@ -472,9 +417,9 @@ namespace Framework.Editor
                     for (int i = 0; i < children.Count; i++)
                     {
                         SerializedProperty child = children[i];
-                        float height = MeasureDetailProperty(child, null, commitRoot, commitRoot != null && mixed);
-                        Rect childRect = new Rect(rect.x, y, rect.width, height);
-                        childRect = EditorGUI.IndentedRect(childRect);
+                        Rect childRect = IndentRect(new Rect(rect.x, y, rect.width, line));
+                        float height = MeasureDetailProperty(child, null, commitRoot, commitRoot != null && mixed, childRect.width);
+                        childRect.height = height;
                         DrawDetailProperty(childRect, child, null, commitRoot, commitRoot != null && mixed);
                         y += height + EditorGUIUtility.standardVerticalSpacing;
                     }
@@ -512,13 +457,13 @@ namespace Framework.Editor
             if (!expanded)
                 return;
 
-            float listHeight = MeasureArrayList(property, writePath, mixed);
-            Rect listRect = new Rect(rect.x, foldRect.yMax + EditorGUIUtility.standardVerticalSpacing, rect.width, listHeight);
             int indent = EditorGUI.indentLevel;
-            EditorGUI.indentLevel = indent + 1;
+            EditorGUI.indentLevel = 0;
             try
             {
-                listRect = EditorGUI.IndentedRect(listRect);
+                Rect listRect = IndentRect(new Rect(rect.x, foldRect.yMax + EditorGUIUtility.standardVerticalSpacing, rect.width, line));
+                float listHeight = MeasureArrayList(property, writePath, mixed, listRect.width);
+                listRect.height = listHeight;
                 DrawArrayList(listRect, property, path, writePath, mixed);
             }
             finally
@@ -557,17 +502,6 @@ namespace Framework.Editor
             return string.IsNullOrEmpty(name) ? GUIContent.none : new GUIContent(name);
         }
 
-        void DrawStringProperty(SerializedProperty property, GUIContent label, string commitRoot, bool forceMixed)
-        {
-            GUIContent shown = ResolveLabel(property, label);
-            bool hasLabel = shown != null && !string.IsNullOrEmpty(shown.text);
-            float height = MeasureStringHeight(property, shown, forceMixed || (commitRoot == null && PathMixed(RelativeOf(property))));
-            Rect rect = EditorGUILayout.GetControlRect(hasLabel, height);
-            DrawStringProperty(rect, property, shown, commitRoot, forceMixed);
-            if (UnityEngine.Event.current.type == UnityEngine.EventType.Repaint)
-                _stringFieldWidth = rect.width;
-        }
-
         void DrawStringProperty(Rect rect, SerializedProperty property, GUIContent label, string commitRoot, bool forceMixed)
         {
             GUIContent shown = ResolveLabel(property, label);
@@ -578,12 +512,13 @@ namespace Framework.Editor
 
             HandlePropertyContext(rect, property);
             Rect fieldRect = hasLabel ? EditorGUI.PrefixLabel(rect, shown) : rect;
+            RememberStringRowWidth(path, rect.width, rect.width);
             EditorGUI.showMixedValue = mixed;
             EditorGUI.BeginChangeCheck();
             string next = text;
             try
             {
-                next = EditorGUI.TextArea(fieldRect, text);
+                next = EditorGUI.TextArea(fieldRect, text, EditorStyles.textArea);
             }
             finally
             {
@@ -598,7 +533,7 @@ namespace Framework.Editor
             }
         }
 
-        float MeasureStringHeight(SerializedProperty property, GUIContent shown, bool mixed)
+        float MeasureStringHeight(SerializedProperty property, GUIContent shown, bool mixed, float rowWidth)
         {
             float line = EditorGUIUtility.singleLineHeight;
             if (mixed)
@@ -606,14 +541,58 @@ namespace Framework.Editor
 
             bool hasLabel = shown != null && !string.IsNullOrEmpty(shown.text);
             string text = property.stringValue ?? string.Empty;
-            float totalWidth = _stringFieldWidth > 1f
-                ? _stringFieldWidth
-                : Mathf.Max(80f, EditorGUIUtility.currentViewWidth - 40f);
+            float totalWidth = ResolveStringRowWidth(RelativeOf(property), rowWidth);
             float fieldWidth = hasLabel
                 ? Mathf.Max(40f, totalWidth - EditorGUIUtility.labelWidth)
                 : totalWidth;
             GUIContent measure = new GUIContent(text.Length == 0 ? " " : text);
             return Mathf.Max(line, EditorStyles.textArea.CalcHeight(measure, fieldWidth));
+        }
+
+        float ResolveStringRowWidth(string path, float rowWidth)
+        {
+            if (rowWidth > 1f)
+                return rowWidth;
+
+            float cached;
+            if (_stringRowWidths.TryGetValue(path ?? string.Empty, out cached) && cached > 1f)
+                return cached;
+
+            if (_stringRowWidth > 1f)
+                return Mathf.Max(40f, _stringRowWidth - EditorGUI.indentLevel * StringIndentStep);
+
+            float panel = PanelWidth > 1f ? PanelWidth : TableView.DetailDefaultWidth;
+            return Mathf.Max(40f, panel - StringRowFallbackPad - EditorGUI.indentLevel * StringIndentStep);
+        }
+
+        static Rect IndentRect(Rect rect)
+        {
+            rect.x += StringIndentStep;
+            rect.width = Mathf.Max(1f, rect.width - StringIndentStep);
+            return rect;
+        }
+
+        void RememberStringRowWidth(string path, float width, float measuredWidth)
+        {
+            if (width <= 1f)
+                return;
+
+            string key = path ?? string.Empty;
+            float previous;
+            bool had = _stringRowWidths.TryGetValue(key, out previous);
+            _stringRowWidths[key] = width;
+            _stringRowWidth = width;
+            if (_context == null || _context.Repaint == null)
+                return;
+            if (!had || Mathf.Abs(previous - width) > 0.5f || Mathf.Abs(measuredWidth - width) > 0.5f)
+                _context.Repaint();
+        }
+
+        static float ChildRowWidth(float rowWidth)
+        {
+            if (rowWidth <= 1f)
+                return 0f;
+            return Mathf.Max(40f, rowWidth - StringIndentStep);
         }
 
         void HandlePropertyContext(Rect rect, SerializedProperty property)

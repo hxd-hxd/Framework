@@ -13,16 +13,22 @@ MonoBehaviour:
   m_Name: "\u8BBE\u7F6E"
   m_EditorClassIdentifier: 
   settingsData:
-    _tableDetailViewOpen: 0
-    _tableDetailViewWidth: 200
+    _tableDetailViewOpen: 1
+    _tableDetailViewWidth: 337
     _alwaysShowFields: 1
     _forceDefaultRowHeight: 0
+    _showFieldNamesInCell: 0
+    _swapRowColumn: 0
+    _expandFieldsByColumn: 1
     _defaultRowHight: 46
     _defaultColumnWidth: 150
     _rowsHight:
       _entries: []
       _comparerClassName: 
     _columnsWidth:
+      _entries: []
+      _comparerClassName: 
+    _fieldColumnsWidth:
       _entries: []
       _comparerClassName: 
 --- !u!114 &11400000
@@ -43,12 +49,63 @@ MonoBehaviour:
     - _value: 
       a: 0
       b: 0
+      _intArray: 
+      _ints: 
+      _intDict:
+        _entries: []
+        _comparerClassName: 
+      _probDevice:
+        _containerName: Node
+        _isDirty: 1
+        _items:
+        - _value: 1
+          _probValue: 1
+          _enable: 1
+        - _value: 3
+          _probValue: 1
+          _enable: 1
+        _branchs: []
+      _probDevice_int:
+        _containerName: Node
+        _isDirty: 1
+        _items: []
+        _branchs: []
     - _value: 
       a: 0
       b: 0
+      _intArray: 
+      _ints: 
+      _intDict:
+        _entries: []
+        _comparerClassName: 
+      _probDevice:
+        _containerName: Node
+        _isDirty: 1
+        _items: []
+        _branchs: []
+      _probDevice_int:
+        _containerName: Node
+        _isDirty: 1
+        _items: []
+        _branchs: []
     - _value: 
       a: 6
       b: 0
+      _intArray: 
+      _ints: 
+      _intDict:
+        _entries: []
+        _comparerClassName: 
+      _probDevice:
+        _containerName: Node
+        _isDirty: 1
+        _items: []
+        _branchs: []
+      _probDevice_int:
+        _containerName: Node
+        _isDirty: 1
+        _items: []
+        _branchs: []
   - value: []
   - value: []
   - value: []
@@ -57,9 +114,54 @@ MonoBehaviour:
     - _value: 
       a: 0
       b: 0
+      _intArray: 
+      _ints: 
+      _intDict:
+        _entries: []
+        _comparerClassName: 
+      _probDevice:
+        _containerName: Node
+        _isDirty: 1
+        _items: []
+        _branchs: []
+      _probDevice_int:
+        _containerName: Node
+        _isDirty: 1
+        _items: []
+        _branchs: []
     - _value: 
       a: 0
       b: 0
+      _intArray: 
+      _ints: 
+      _intDict:
+        _entries: []
+        _comparerClassName: 
+      _probDevice:
+        _containerName: Node
+        _isDirty: 1
+        _items: []
+        _branchs: []
+      _probDevice_int:
+        _containerName: Node
+        _isDirty: 1
+        _items: []
+        _branchs: []
     - _value: 
       a: 0
       b: 0
+      _intArray: 
+      _ints: 
+      _intDict:
+        _entries: []
+        _comparerClassName: 
+      _probDevice:
+        _containerName: Node
+        _isDirty: 1
+        _items: []
+        _branchs: []
+      _probDevice_int:
+        _containerName: Node
+        _isDirty: 1
+        _items: []
+        _branchs: []

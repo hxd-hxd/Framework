@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using Framework.Prob;
 
 namespace Framework.Test
 {
@@ -20,5 +21,9 @@ namespace Framework.Test
         public List<int> _ints;
 
         public DictionarySerializable<int, int> _intDict;
+
+        public ProbDevice _probDevice;
+
+        public ProbDevice<int> _probDevice_int;
     }
 }

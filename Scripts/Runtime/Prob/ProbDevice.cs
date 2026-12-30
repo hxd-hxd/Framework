@@ -59,6 +59,20 @@ namespace Framework.Prob
 
         public override bool isDirty { get => _isDirty; set => _isDirty = value; }
 
+        public ProbDevice Clone()
+        {
+            var pd = TypePool.root.Get<ProbDevice>();
+            foreach (var item in items)
+            {
+                pd.AddItem(item);
+            }
+            foreach (var item in branchs)
+            {
+                pd.AddBranch(item);
+            }
+            return pd;
+        }
+
         static ProbDevice()
         {
             boolPd.AddItem(1, true);
@@ -141,5 +155,20 @@ namespace Framework.Prob
         public override IRandomProvider randomProvider { get => RandomProvider.instance; set { } }
 
         public override bool isDirty { get => _isDirty; set => _isDirty = value; }
+
+        public ProbDevice<T> Clone()
+        {
+            var pd = TypePool.root.Get<ProbDevice<T>>();
+            foreach (var item in items)
+            {
+                pd.AddItem(item);
+            }
+            foreach (var item in branchs)
+            {
+                pd.AddBranch(item);
+            }
+            return pd;
+        }
+
     }
 }

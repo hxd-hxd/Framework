@@ -71,6 +71,16 @@ namespace Framework.Prob
             this._probValue = probValue;
             this._value = t;
         }
+
+        /// <summary>深度克隆</summary>
+        public ProbItem Clone()
+        {
+            var p = TypePool.root.Get<ProbItem>();
+            p.probValue = probValue;
+            p.enable = enable;
+            p.value = value;
+            return p;
+        }
     }
 
     /// <summary>
@@ -140,6 +150,14 @@ namespace Framework.Prob
             this._value = t;
         }
 
+        /// <summary>深度克隆</summary>
+        public ProbItem<T> Clone()
+        {
+            var p = TypePool.root.Get<ProbItem<T>>();
+            p.probValue = probValue;
+            p.enable = enable;
+            p.value = value;
+            return p;
+        }
     }
-
 }

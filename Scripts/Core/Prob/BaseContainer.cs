@@ -397,12 +397,13 @@ namespace Framework.Prob
             foreach (var item in branchs)
             {
                 if (item != null)
+                {
                     item.owner = null;
+                    item.Clear();
+                }
             }
-            //items.Clear();
-            //branchs.Clear();
-            TypePool.root.ReturnE(items);
-            TypePool.root.ReturnE(branchs);
+            items.Clear();
+            branchs.Clear();
         }
 
         /// <summary>绑定处理所属者</summary>
@@ -428,6 +429,8 @@ namespace Framework.Prob
         protected virtual void OnPoolClear()
         {
             containerName = "Node";
+            TypePool.root.ReturnE(items);
+            TypePool.root.ReturnE(branchs);
             Clear();
         }
 

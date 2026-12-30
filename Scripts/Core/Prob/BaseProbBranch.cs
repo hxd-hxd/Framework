@@ -22,6 +22,8 @@ namespace Framework.Prob
 
         public abstract IContainer<TValue, TProbBranch, TProbItem> owner { get; set; }
 
+        public override IRandomProvider randomProvider { get => owner.randomProvider; set => owner.randomProvider = value; }
+
         /// <summary>根节点</summary>
         public IContainer<TValue, TProbBranch, TProbItem> root
         {

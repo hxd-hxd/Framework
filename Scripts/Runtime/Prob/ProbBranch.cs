@@ -107,6 +107,24 @@ namespace Framework.Prob
             this.probValue = probValue;
             this.containerName = containerName;
         }
+
+        /// <summary>深度克隆</summary>
+        public ProbBranch Clone()
+        {
+            var p = TypePool.root.Get<ProbBranch>();
+            p.probValue = probValue;
+            p.enable = enable;
+            foreach (var item in items)
+            {
+                p.AddItem(item.Clone());
+            }
+            foreach (var item in branchs)
+            {
+                p.AddBranch(item.Clone());
+            }
+            return p;
+        }
+
     }
 
     /// <summary>分支</summary>
@@ -160,8 +178,6 @@ namespace Framework.Prob
         }
         public override string containerName { get => _containerName; set => _containerName = value; }
 
-        public override IRandomProvider randomProvider { get => RandomProvider.instance; set { } }
-
         public override float probValue
         {
             get => _probValue;
@@ -212,6 +228,23 @@ namespace Framework.Prob
             this.probValue = probValue;
             this.containerName = containerName;
         }
-    }
 
+        /// <summary>深度克隆</summary>
+        public ProbBranch<T> Clone()
+        {
+            var p = TypePool.root.Get<ProbBranch<T>>();
+            p.probValue = probValue;
+            p.enable = enable;
+            foreach (var item in items)
+            {
+                p.AddItem(item.Clone());
+            }
+            foreach (var item in branchs)
+            {
+                p.AddBranch(item.Clone());
+            }
+            return p;
+        }
+
+    }
 }

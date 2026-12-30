@@ -22,6 +22,8 @@ namespace Framework.Prob
         [SerializeField]
         private bool _isDirty = true;
 
+        private IRandomProvider _randomProvider;
+
         [SerializeField]
         private List<ProbItem> _items = new List<ProbItem>();
         [SerializeField]
@@ -55,22 +57,23 @@ namespace Framework.Prob
         }
         public override string containerName { get => _containerName; set => _containerName = value; }
 
-        public override IRandomProvider randomProvider { get => RandomProvider.instance; set { } }
+        /// <summary>随机提供者，未设置则使用 <see cref="RandomProvider.instance"/></summary>
+        public override IRandomProvider randomProvider { get => _randomProvider ?? RandomProvider.instance; set { _randomProvider = value; } }
 
         public override bool isDirty { get => _isDirty; set => _isDirty = value; }
 
         public ProbDevice Clone()
         {
-            var pd = TypePool.root.Get<ProbDevice>();
+            var p = TypePool.root.Get<ProbDevice>();
             foreach (var item in items)
             {
-                pd.AddItem(item);
+                p.AddItem(item.Clone());
             }
             foreach (var item in branchs)
             {
-                pd.AddBranch(item);
+                p.AddBranch(item.Clone());
             }
-            return pd;
+            return p;
         }
 
         static ProbDevice()
@@ -118,6 +121,8 @@ namespace Framework.Prob
         [SerializeField]
         private bool _isDirty = true;
 
+        private IRandomProvider _randomProvider;
+
         [Header("ReadOnly")]
         [SerializeField]
         private List<ProbItem<T>> _items = new List<ProbItem<T>>();
@@ -152,22 +157,23 @@ namespace Framework.Prob
         }
         public override string containerName { get => _containerName; set => _containerName = value; }
 
-        public override IRandomProvider randomProvider { get => RandomProvider.instance; set { } }
+        /// <summary>随机提供者，未设置则使用 <see cref="RandomProvider.instance"/></summary>
+        public override IRandomProvider randomProvider { get => _randomProvider ?? RandomProvider.instance; set { _randomProvider = value; } }
 
         public override bool isDirty { get => _isDirty; set => _isDirty = value; }
 
         public ProbDevice<T> Clone()
         {
-            var pd = TypePool.root.Get<ProbDevice<T>>();
+            var p = TypePool.root.Get<ProbDevice<T>>();
             foreach (var item in items)
             {
-                pd.AddItem(item);
+                p.AddItem(item.Clone());
             }
             foreach (var item in branchs)
             {
-                pd.AddBranch(item);
+                p.AddBranch(item.Clone());
             }
-            return pd;
+            return p;
         }
 
     }

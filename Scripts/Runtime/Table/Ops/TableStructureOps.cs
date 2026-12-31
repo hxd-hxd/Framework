@@ -161,45 +161,22 @@ namespace Framework.Table
             if (max <= 0 || fromKey > max || toKey > max) return;
 
             List<CellSlot<T>> slots = Capture(typed);
-            List<int> rows = CollectRows(typed);
-            int rowMax = typed.maxRow;
-            if (rowMax > 0)
-            {
-                for (int key = 1; key <= rowMax; key++)
-                {
-                    if (!rows.Contains(key))
-                        rows.Add(key);
-                }
-            }
-
+            // Only occupied cells need to be rewritten. Building a max-column-sized
+            // line for every row and rescanning all slots per row made sparse tables
+            // cost O(rowCount * (columnCount + cellCount)).
             ClearRows(typed);
-            for (int r = 0; r < rows.Count; r++)
-            {
-                int row = rows[r];
-                var line = new List<CellSlot<T>>(max);
-                for (int c = 0; c < max; c++)
-                    line.Add(default);
-                var filled = new bool[max];
-                for (int i = 0; i < slots.Count; i++)
-                {
-                    CellSlot<T> slot = slots[i];
-                    if (slot.Row != row || slot.Column < 1 || slot.Column > max) continue;
-                    line[slot.Column - 1] = slot;
-                    filled[slot.Column - 1] = true;
-                }
 
-                CellSlot<T> moved = line[fromKey - 1];
-                bool movedFilled = filled[fromKey - 1];
-                line.RemoveAt(fromKey - 1);
-                var filledList = new List<bool>(filled);
-                filledList.RemoveAt(fromKey - 1);
-                line.Insert(toKey - 1, moved);
-                filledList.Insert(toKey - 1, movedFilled);
-                for (int c = 0; c < line.Count; c++)
-                {
-                    if (!filledList[c]) continue;
-                    typed.SetCellData(row, c + 1, line[c].Value);
-                }
+            for (int i = 0; i < slots.Count; i++)
+            {
+                CellSlot<T> slot = slots[i];
+                int column = slot.Column;
+                if (column == fromKey)
+                    column = toKey;
+                else if (fromKey < toKey && column > fromKey && column <= toKey)
+                    column--;
+                else if (fromKey > toKey && column >= toKey && column < fromKey)
+                    column++;
+                typed.SetCellData(slot.Row, column, slot.Value);
             }
         }
 

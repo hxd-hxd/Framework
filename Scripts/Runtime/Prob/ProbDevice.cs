@@ -62,6 +62,7 @@ namespace Framework.Prob
 
         public override bool isDirty { get => _isDirty; set => _isDirty = value; }
 
+        /// <summary>深度克隆</summary>
         public ProbDevice Clone()
         {
             var p = TypePool.root.Get<ProbDevice>();
@@ -162,6 +163,7 @@ namespace Framework.Prob
 
         public override bool isDirty { get => _isDirty; set => _isDirty = value; }
 
+        /// <summary>深度克隆</summary>
         public ProbDevice<T> Clone()
         {
             var p = TypePool.root.Get<ProbDevice<T>>();
